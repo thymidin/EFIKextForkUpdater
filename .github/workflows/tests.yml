@@ -1,0 +1,39 @@
+name: Tests
+
+# Real published kexts, a real OpenCore folder, and a real EFI partition in a disk image.
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    runs-on: macos-26-intel
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v6
+      - run: git clone -q --depth 1 https://github.com/thymidin/Ninkear-A15-Pro-Hackintosh "$RUNNER_TEMP/ninkear"
+      - name: Core
+        run: |
+          xcrun swiftc -swift-version 5 -o "$RUNNER_TEMP/tests" Sources/Core.swift tests/main.swift
+          "$RUNNER_TEMP/tests" "$RUNNER_TEMP/ninkear/EFI/OC" "$RUNNER_TEMP/cache"
+      - name: EFI script, simulated disks
+        run: bash tests/efi-test.sh "$RUNNER_TEMP/ninkear" "$RUNNER_TEMP/cache/stage"
+      - name: EFI script, real EFI partition
+        run: sudo bash tests/efi-mac.sh "$RUNNER_TEMP/ninkear" "$RUNNER_TEMP/cache/stage"
+      - name: The app starts and stays open
+        run: |
+          bash build.sh
+          open -n build/EFIKextForkUpdater.app
+          sleep 12
+          pgrep -x EFIKextForkUpdater
+          screencapture -x screen.png || true
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: screen
+          path: screen.png

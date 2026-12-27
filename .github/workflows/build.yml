@@ -1,0 +1,29 @@
+name: Build
+
+# Builds the app, with the version at the top of CHANGELOG.md.
+# The Publish workflow releases this very build, without compiling again.
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    # Intel runner: the app is Intel only, like the PCs it is made for.
+    runs-on: macos-26-intel
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v6
+      - name: Build
+        run: bash build.sh
+      - uses: actions/upload-artifact@v6
+        with:
+          name: EFIKextForkUpdater
+          if-no-files-found: error
+          path: |
+            build/EFIKextForkUpdater.zip
+            build/EFIKextForkUpdater.zip.sha256
