@@ -172,19 +172,23 @@ struct RowView: View {
                 } label: { Image(systemName: "ellipsis.circle") }
                     .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
             }
-            HStack {
+            // Dans un formulaire, un menu avec son titre prend toute la largeur : à deux sur une ligne, ils débordaient.
+            HStack(spacing: 6) {
+                Text(L("Canal", "Channel")).foregroundStyle(.secondary)
                 Picker(L("Canal", "Channel"), selection: Binding(get: { row.source.channel }, set: { c in Task { await model.setChannel(c, for: row.source) } })) {
                     ForEach(row.source.channels, id: \.self) { Text($0.label).tag($0) }
                 }
-                .fixedSize()
+                .labelsHidden().pickerStyle(.menu).fixedSize()
                 if variants.count > 1 {
+                    Text(L("Variante", "Variant")).foregroundStyle(.secondary).padding(.leading, 12)
                     Picker(L("Variante", "Variant"), selection: Binding(get: { row.source.variant }, set: { v in Task { await model.setVariant(v, for: row.source) } })) {
                         ForEach(variants, id: \.self) { Text($0.label).tag($0) }
                     }
-                    .fixedSize()
+                    .labelsHidden().pickerStyle(.menu).fixedSize()
                 }
-                Spacer()
+                Spacer(minLength: 0)
             }
+            .font(.callout)
             if case .failed(let text) = row.status { Text(text).font(.callout).foregroundStyle(.red).textSelection(.enabled) }
             if let warning = row.warning, row.status == .update {
                 Label(warning, systemImage: "exclamationmark.triangle.fill").font(.callout).foregroundStyle(.orange)
