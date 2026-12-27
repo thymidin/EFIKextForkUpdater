@@ -13,8 +13,14 @@ step "partition"
 diskutil partitionDisk "$DISK" GPT JHFS+ Essai 100% >/dev/null
 step "mount"
 PART="$(basename "$DISK")s1"
-diskutil list "$DISK"
-diskutil mount "$PART"
+# Une partition EFI toute neuve n'est pas toujours formatée.
+newfs_msdos -F 32 -v EFI "/dev/r$PART" >/dev/null 2>&1 || step "newfs failed"
+step "$(diskutil info "$PART" | grep -E 'Partition Type|File System Pers|Mounted|Volume Name' | tr -s ' ' | tr '\n' ';')"
+if ! out="$(diskutil mount "$PART" 2>&1)"; then
+    step "diskutil: $out"
+    mkdir -p "$T/m"; step "mount_msdos: $(mount -t msdos "/dev/$PART" "$T/m" 2>&1 && echo works)"
+    exit 1
+fi
 M="$(diskutil info "$PART" | sed -n 's/^ *Mount Point: *//p')"
 step "copy"
 cp -RX "$1/EFI" "$M/"; cp -R "$M/EFI" "$T/origine"
