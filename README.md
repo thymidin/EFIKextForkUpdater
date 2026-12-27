@@ -3,6 +3,7 @@
 A menu bar app for OpenCore hackintoshes. It updates the kexts in your EFI: the usual ones, and forks from any repository.
 
 - **Usual kexts** (Lilu, VirtualSMC, AppleALC, NVMeFix, VoodooI2C…): recognized in your EFI. Official **Release**, **Pre-release**, or **Latest build** from [Dortania](https://dortania.github.io/builds/).
+- **Forks**: detected by comparing your kext with the published ones, then marked “to confirm”. The channel and the variant are suggested too.
 - **Any other kext**: paste a repository link (GitHub, Forgejo or Gitea). The app opens its zips, recognizes the kexts you have and picks the build for your macOS.
 - **Variant**: Release, Research Release or Debug, when published.
 

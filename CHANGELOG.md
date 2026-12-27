@@ -5,7 +5,9 @@ All notable changes to EFIKextForkUpdater. Each release's notes on GitHub are ta
 ## [0.1.0] - 2026-12-27
 
 ### Added
-- Reads the EFI and recognizes its kexts. The usual ones (Lilu, VirtualSMC, AppleALC…) are followed right away; for the others, the app suggests known repositories.
+- Reads the EFI and recognizes its kexts. The usual ones (Lilu, VirtualSMC, AppleALC…) are followed right away. For forks, the app compares your kext with the published ones, finds the repository and marks it “to confirm”.
+- Suggests the channel and the variant that match the kext you have.
+- Shows the changelog since your version, Dortania builds included.
 - Any repository can be added from its link, on GitHub, Forgejo or Gitea. The app opens its zips, finds the kexts you have and picks the build for your macOS.
 - Channel: Release or Pre-release, and Latest build from Dortania for the usual kexts.
 - Variant: Release, Research Release or Debug, when the repository publishes them.

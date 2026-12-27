@@ -120,4 +120,33 @@ let args = Notes.bootArgs(in: notes, active: config.bootArgs + ["-NRedNoVCNMinOn
 print("     ", args.map { "\($0.name)\($0.active ? "+" : "-")\($0.maybeRemoved ? "!" : "")" })
 check(args.map(\.name) == ["-NRedDisplayFix", "-NRedVideoFix", "-NRedUMA", "NRedECFix=0", "-NRedNoVCNMinOn"], "boot-args lus dans les notes")
 check(args.count == 5 && args[0].active && !args[2].active && args[4].active && args[4].maybeRemoved, "boot-args actifs, absents, retirés")
+let log = "Lilu Changelog\n====\n#### v1.7.3\n- a\n\n#### v1.7.2\n- b\n\n#### v1.7.1\n- c\n"
+check(Changelog.sections(log, after: "1.7.1") == "#### v1.7.3\n- a\n\n#### v1.7.2\n- b", "changelog depuis la version installée")
+check(Changelog.sections(log, after: "1.7.3") == "#### v1.7.3\n- a", "changelog de la version actuelle")
+let liluSource = await loader.detectUsual(efi("Lilu.kext"), product: "Lilu", build: catalog.products["Lilu"]!.offer, releases: [], macOS: 26)
+check(liluSource.channel == .build && liluSource.variant == .release, "Lilu : Latest build proposé d'office")
+check(newRed.likeness(to: newRed) == 1 && newRed.likeness(to: efi("NootedRed.kext")) > newRed.likeness(to: newRyzen), "ressemblance \(newRed.likeness(to: efi("NootedRed.kext")))")
+
+// Avec l'API GitHub, sur Actions : détection de tout l'EFI, comme dans l'appli.
+if let token = ProcessInfo.processInfo.environment["GITHUB_TOKEN"] {
+    Downloader.token = token
+    var report: [String] = []
+    for old in installed where !old.executable.isEmpty {
+        let product = Dortania.product(of: old.executable), macOS = config.macOS(for: old.bundle, current: 26)
+        var source: Source?
+        if let repo = Dortania.usual[product] {
+            let list = (try? await Downloader.releases(Source(repo: repo, kexts: []))) ?? []
+            source = await loader.detectUsual(old, product: product, build: catalog.products[product]?.offer, releases: list, macOS: macOS)
+            var official = source!; official.channel = .release; official.variant = .release
+            do {
+                let offer = try await Downloader.offer(Pick.release(list, channel: .release), source: official)
+                _ = try await loader.kext(old.executable, of: official, in: offer, macOS: macOS)
+            } catch { report.append("Release officielle \(old.executable) : \(error.localizedDescription) \(list.first?.assets.map(\.name) ?? [])") }
+        } else {
+            source = await loader.detect(old, among: Known.repos(for: old.executable).compactMap(Source.parse), releases: Downloader.releases, macOS: macOS)?.source
+        }
+        report.append(source.map { "\(old.bundle) -> \($0.name) \($0.channel) \($0.variant) \($0.reason ?? "")" } ?? "\(old.bundle) -> RIEN")
+    }
+    print("::notice::" + report.joined(separator: "%0A"))
+}
 exit(failures == 0 ? 0 : 1)

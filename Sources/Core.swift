@@ -58,6 +58,10 @@ struct Source: Codable, Identifiable, Equatable {
     var variant: Variant = .release
     /// Fichiers choisis à la main quand plusieurs conviennent.
     var choices: [String: String] = [:]
+    /// Faux tant que l'utilisateur n'a pas confirmé un dépôt détecté par l'appli.
+    var confirmed: Bool? = true
+    /// Pourquoi ce dépôt a été proposé.
+    var reason: String?
     var id: String { ((host.map { $0 + "/" } ?? "") + repo).lowercased() }
     var name: String { (host.map { $0 + "/" } ?? "") + repo }
     var channels: [Channel] { product == nil ? [.release, .pre] : Channel.allCases }
@@ -111,7 +115,7 @@ struct Offer: Codable, Equatable {
     var variants: [Variant] { Set(assets.map { Variant(fileName: $0.name) }).sorted() }
 }
 
-/// Dépôts connus, proposés sans être imposés : plusieurs auteurs publient souvent le même kext.
+/// Dépôts connus pour les kexts absents de Dortania. Plusieurs auteurs publient parfois le même : l'appli compare.
 enum Known {
     static func repos(for kext: String) -> [String] {
         switch kext {
@@ -120,11 +124,16 @@ enum Known {
         case "AMDRyzenCPUPowerManagement", "SMCAMDProcessor": return ["DrogaBox/ryzenstatus-utils", "trulyspinach/SMCAMDProcessor"]
         case "AMDCCDScheduler", "GPUSensors": return ["DrogaBox/ryzenstatus-utils"]
         case "AirportItlwm", "itlwm": return ["OpenIntelWireless/itlwm", "kgp-macPro/AirportItlwm-Tahoe"]
-        case "SimpleHDA": return ["laobamac/SimpleHDA"]
-        case "ForgedInvariant": return ["git.chefkiss.dev/AppleHax/ForgedInvariant"]
-        default: return []
+        case "NootRX", "ForgedInvariant": return ["git.chefkiss.dev/AppleHax/" + kext]
+        default: return others[kext].map { [$0] } ?? []
         }
     }
+    private static let others = [
+        "SimpleHDA": "laobamac/SimpleHDA", "iBridged": "Carnations-Botanica/iBridged",
+        "LucyRTL8125Ethernet": "Mieze/LucyRTL8125Ethernet", "IntelLucy": "Mieze/IntelLucy", "AtherosE2200Ethernet": "Mieze/AtherosE2200Ethernet",
+        "RealtekCardReader": "0xFireWolf/RealtekCardReader", "RealtekCardReaderFriend": "0xFireWolf/RealtekCardReaderFriend",
+        "AsusSMC": "hieplpvip/AsusSMC", "YogaSMC": "zhen-zen/YogaSMC", "AlpsHID": "blankmac/AlpsHID", "Innie": "cdf/Innie",
+    ]
     /// Applis à mettre à jour avant leurs kexts.
     static let companions = ["drogabox/ryzenstatus-utils": "/Applications/RyzenStatus.app"]
 }
@@ -144,6 +153,42 @@ struct Dortania {
         "VoodooPS2": ["VoodooPS2Controller"],
         "VoodooI2C": ["VoodooI2CHID", "VoodooI2CELAN", "VoodooI2CSynaptics", "VoodooI2CFTE", "VoodooI2CAtmelMXT"],
         "VoodooRMI": ["RMISMBus", "RMII2C"],
+    ]
+    /// Les kexts usuels et leur dépôt officiel : reconnus même sans réseau.
+    static let usual = [
+        "AirportBrcmFixup": "acidanthera/AirportBrcmFixup",
+        "AppleALC": "acidanthera/AppleALC",
+        "BT4LEContinuityFixup": "acidanthera/BT4LEContinuityFixup",
+        "BrcmPatchRAM": "acidanthera/BrcmPatchRAM",
+        "BrightnessKeys": "acidanthera/BrightnessKeys",
+        "CPUFriend": "acidanthera/CPUFriend",
+        "CpuTopologySync": "acidanthera/CpuTopologySync",
+        "CpuTscSync": "acidanthera/CpuTscSync",
+        "CryptexFixup": "acidanthera/CryptexFixup",
+        "DebugEnhancer": "acidanthera/DebugEnhancer",
+        "ECEnabler": "1Revenger1/ECEnabler",
+        "EmeraldSDHC": "acidanthera/EmeraldSDHC",
+        "FeatureUnlock": "acidanthera/FeatureUnlock",
+        "HibernationFixup": "acidanthera/HibernationFixup",
+        "IntelBluetoothFirmware": "OpenIntelWireless/IntelBluetoothFirmware",
+        "IntelMausi": "acidanthera/IntelMausi",
+        "Lilu": "acidanthera/Lilu",
+        "MacHyperVSupport": "acidanthera/MacHyperVSupport",
+        "NVMeFix": "acidanthera/NVMeFix",
+        "NoTouchID": "al3xtjames/NoTouchID",
+        "RTCMemoryFixup": "acidanthera/RTCMemoryFixup",
+        "RealtekRTL8111": "Mieze/RTL8111_driver_for_OS_X",
+        "RestrictEvents": "acidanthera/RestrictEvents",
+        "SerialMouse": "Goldfish64/SerialMouse",
+        "UEFIGraphicsFB": "acidanthera/UEFIGraphicsFB",
+        "VirtualSMC": "acidanthera/VirtualSMC",
+        "VoodooI2C": "VoodooI2C/VoodooI2C",
+        "VoodooInput": "acidanthera/VoodooInput",
+        "VoodooPS2": "acidanthera/VoodooPS2",
+        "VoodooPS2-Alps": "1Revenger1/VoodooPS2-Alps",
+        "VoodooRMI": "VoodooSMBus/VoodooRMI",
+        "VoodooSMBus": "VoodooSMBus/VoodooSMBus",
+        "WhateverGreen": "acidanthera/WhateverGreen",
     ]
     static func product(of kext: String) -> String { bundled.first { $0.value.contains(kext) }?.key ?? kext }
 
@@ -414,12 +459,15 @@ func unzip(_ zip: URL, to folder: URL) throws {
 
 struct Downloader {
     var cache: URL
+    /// Pour les essais automatiques seulement.
+    nonisolated(unsafe) static var token: String?
 
     static func get(_ address: String) async throws -> Data {
         guard let url = URL(string: address) else { throw Problem(L("Adresse invalide : \(address)",
                 "Invalid address: \(address)")) }
         var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 60)
         request.setValue("EFIKextForkUpdater", forHTTPHeaderField: "User-Agent")
+        if let token, url.host == "api.github.com" { request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization") }
         let (data, response) = try await URLSession.shared.data(for: request)
         let code = (response as? HTTPURLResponse)?.statusCode ?? 0
         switch code {
@@ -508,6 +556,133 @@ struct Downloader {
         (FileManager.default.enumerator(atPath: folder.path)?.compactMap { $0 as? String } ?? []).sorted()
             .filter { $0.hasSuffix(".kext") && !$0.contains(".kext/") && !$0.contains("__MACOSX") && !$0.contains(".dSYM") }
             .compactMap { try? Kext(folder.appendingPathComponent($0)) }.filter { !$0.executable.isEmpty }
+    }
+}
+
+// MARK: - Détection du dépôt, du canal et de la variante
+
+struct Detection { var source: Source; var exact: Bool }
+
+extension Kext {
+    /// Les textes lisibles du programme : deux compilations d'un même fork en partagent presque tous.
+    func texts() -> Set<String> {
+        guard let data = try? Data(contentsOf: url.appendingPathComponent("Contents/MacOS/\(executable)")) else { return [] }
+        var found = Set<String>(), current: [UInt8] = []
+        for byte in data.prefix(4_000_000) {
+            if byte >= 32 && byte < 127 { current.append(byte); continue }
+            if current.count >= 6 && current.count < 200 { found.insert(String(decoding: current, as: UTF8.self)) }
+            current.removeAll(keepingCapacity: true)
+        }
+        return found
+    }
+    func likeness(to other: Kext) -> Double {
+        let a = texts(), b = other.texts()
+        let all = a.union(b).count
+        return all == 0 ? 0 : Double(a.intersection(b).count) / Double(all)
+    }
+}
+
+extension Downloader {
+    /// La variante d'une version qui est exactement ce kext, s'il y en a une.
+    private func match(_ old: Kext, _ source: Source, _ offer: Offer, macOS: Int) async -> Variant? {
+        for variant in offer.variants {
+            var trial = source
+            trial.variant = variant
+            if let new = try? await kext(old.executable, of: trial, in: offer, macOS: macOS), (try? compare(installed: old, published: new)) == .same { return variant }
+        }
+        return nil
+    }
+
+    /// Kext usuel : même fichier que Dortania, ou plus récent que la release officielle -> Latest build.
+    func detectUsual(_ old: Kext, product: String, build: Offer?, releases: [Release], macOS: Int) async -> Source {
+        var source = Source(repo: Dortania.usual[product] ?? "", product: product, kexts: [old.executable])
+        if let build, let variant = await match(old, source, build, macOS: macOS) {
+            source.channel = .build
+            source.variant = variant
+        } else if let stable = try? Pick.release(releases, channel: .release) {
+            if versionIsNewer(old.version, than: String(stable.tag_name.drop { !$0.isNumber })) { source.channel = .build }
+        } else if build != nil { source.channel = .build }
+        return source
+    }
+
+    /// Entre plusieurs dépôts : celui qui a publié ce fichier exact, sinon celui dont le programme est le plus proche.
+    func detect(_ old: Kext, among candidates: [Source], releases: (Source) async throws -> [Release], macOS: Int) async -> Detection? {
+        var best: (source: Source, likeness: Double)?
+        for candidate in candidates {
+            var source = candidate
+            source.kexts = [old.executable]
+            source.confirmed = false
+            guard let list = try? await releases(source), let newest = try? Pick.release(list, channel: .pre) else { continue }
+            let stable = try? Pick.release(list, channel: .release)
+            source.channel = stable == nil ? .pre : .release
+            var closest: Double?
+            for release in [stable, newest.tag_name == stable?.tag_name ? nil : newest].compactMap({ $0 }) {
+                guard let offer = try? await Downloader.offer(release, source: source) else { continue }
+                if let variant = await match(old, source, offer, macOS: macOS) {
+                    source.channel = release.prerelease ? .pre : .release
+                    source.variant = variant
+                    source.reason = L("même fichier que \(release.tag_name)", "same file as \(release.tag_name)")
+                    return Detection(source: source, exact: true)
+                }
+                guard let new = try? await kext(old.executable, of: source, in: offer, macOS: macOS) else { continue }
+                // Plus récent que la release stable : il vient forcément d'une pre-release.
+                if !release.prerelease, newest.prerelease, versionIsNewer(old.version, than: new.version) { source.channel = .pre }
+                closest = max(closest ?? 0, candidates.count > 1 ? old.likeness(to: new) : 1)
+            }
+            guard let closest else { continue }
+            source.reason = candidates.count > 1 ? L("le plus proche : \(Int(closest * 100)) % de textes en commun", "closest: \(Int(closest * 100))% of texts in common")
+                                                 : L("dépôt connu pour ce kext", "known repository for this kext")
+            if closest > (best?.likeness ?? -1) { best = (source, closest) }
+        }
+        return best.map { Detection(source: $0.source, exact: false) }
+    }
+
+    /// Pour un kext inconnu : les dépôts GitHub du même nom, les plus suivis d'abord.
+    static func search(_ kext: String) async -> [Source] {
+        struct Found: Decodable { struct Item: Decodable { var full_name: String; var name: String; var archived: Bool }; var items: [Item] }
+        guard let data = try? await get("https://api.github.com/search/repositories?q=\(kext)+in:name+fork:true&sort=stars&per_page=10"),
+              let found = try? JSONDecoder().decode(Found.self, from: data) else { return [] }
+        return found.items.filter { !$0.archived && $0.name.lowercased() == kext.lowercased() }.prefix(3).compactMap { Source.parse($0.full_name) }
+    }
+}
+
+// MARK: - Changelog
+
+enum Changelog {
+    /// Les sections plus récentes que la version installée, ou au moins la première.
+    static func sections(_ text: String, after installed: String) -> String {
+        let title = try! NSRegularExpression(pattern: #"^#{1,4}\s*\[?v?(\d[\w.]*)"#)
+        var result: [String] = [], count = 0
+        for line in text.components(separatedBy: "\n") {
+            let line = line.trimmingCharacters(in: CharacterSet(charactersIn: "\r"))
+            if let match = title.firstMatch(in: line, range: NSRange(line.startIndex..., in: line)), let range = Range(match.range(at: 1), in: line) {
+                if count > 0, count >= 6 || !versionIsNewer(String(line[range]), than: installed) { break }
+                count += 1
+            }
+            if count > 0 { result.append(line) }
+        }
+        return result.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// Les notes des releases publiées depuis la version installée.
+    static func notes(_ list: [Release], from release: Release, after installed: String) -> String {
+        let rest = list.drop { $0.tag_name != release.tag_name }.filter { !$0.draft && (release.prerelease || !$0.prerelease) }
+        var parts: [String] = []
+        for (i, item) in rest.prefix(5).enumerated() {
+            if i > 0, !versionIsNewer(String(item.tag_name.drop { !$0.isNumber }), than: installed) { break }
+            let body = (item.body ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            if !body.isEmpty { parts.append(rest.count > 1 && !body.hasPrefix("# ") ? "# \(item.tag_name)\n\(body)" : body) }
+        }
+        return parts.joined(separator: "\n\n")
+    }
+
+    /// Le fichier Changelog.md du dépôt, à cette étiquette ou ce commit.
+    static func file(_ source: Source, tag: String) async -> String? {
+        let base = source.host == nil ? "https://raw.githubusercontent.com/\(source.repo)/\(tag)/" : source.raw("", tag: tag)
+        for name in ["Changelog.md", "CHANGELOG.md"] {
+            if let data = try? await Downloader.get(base + name) { return String(decoding: data, as: UTF8.self) }
+        }
+        return nil
     }
 }
 

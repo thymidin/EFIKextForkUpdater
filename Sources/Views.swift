@@ -28,6 +28,17 @@ struct MainView: View {
                         }
                     }
                 }
+                if !model.toConfirm.isEmpty {
+                    Section {
+                        HStack {
+                            Label(L("Dépôts détectés, à confirmer : \(model.toConfirm.count)", "Detected repositories to confirm: \(model.toConfirm.count)"),
+                                  systemImage: "questionmark.circle.fill").foregroundStyle(.orange)
+                            Spacer()
+                            Button(L("Tout confirmer", "Confirm all")) { model.confirm(model.toConfirm) }.buttonStyle(.borderedProminent)
+                        }
+                        .disabled(model.busy != nil)
+                    }
+                }
                 ForEach(model.rows) { row in
                     Section {
                         RowView(model: model, row: row) { back in goingBack = back; confirming = [row] }
@@ -148,8 +159,12 @@ struct RowView: View {
     let row: Row
     /// Faux : mettre à jour. Vrai : revenir à la version publiée, plus ancienne.
     let install: (Bool) -> Void
-    @State private var showsNotes = false
+    @State private var showsNotes: Bool?
 
+    /// Les autres auteurs connus de ces kexts.
+    private var others: [String] {
+        Array(Set(row.source.kexts.flatMap(Known.repos))).filter { Source.parse($0)?.id != row.source.id }.sorted()
+    }
     private var variants: [Variant] { Set((row.offer?.variants ?? []) + [row.source.variant]).sorted() }
 
     var body: some View {
@@ -161,16 +176,24 @@ struct RowView: View {
                 }
                 Spacer()
                 badge
-                if row.status == .update { Button(L("Mettre à jour…", "Update…")) { install(false) } }
-                if row.status == .newer { Button(L("Revenir…", "Go back…")) { install(true) } }
+                if !row.confirmed { Button(L("Confirmer", "Confirm")) { model.confirm([row]) } }
+                if row.status == .update, row.confirmed { Button(L("Mettre à jour…", "Update…")) { install(false) } }
+                if row.status == .newer, row.confirmed { Button(L("Revenir…", "Go back…")) { install(true) } }
                 Menu {
                     if let url = row.offer.flatMap({ URL(string: $0.url) }) { Link(L("Voir en ligne", "View online"), destination: url) }
                     if !row.source.choices.isEmpty, let kext = row.source.choices.keys.sorted().first {
                         Button(L("Oublier le fichier choisi", "Forget the chosen file")) { Task { await model.choose("", for: kext, in: row.source) } }
                     }
+                    ForEach(others, id: \.self) { repo in
+                        Button(L("Utiliser \(repo)", "Use \(repo)")) { Task { await model.add(repo) } }
+                    }
                     Button(L("Ne plus suivre", "Stop following"), role: .destructive) { model.remove(row.source) }
                 } label: { Image(systemName: "ellipsis.circle") }
                     .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+            }
+            if !row.confirmed {
+                Label(L("À confirmer", "To confirm") + (row.source.reason.map { " · " + $0 } ?? ""), systemImage: "questionmark.circle")
+                    .font(.callout).foregroundStyle(.orange)
             }
             // Dans un formulaire, un menu avec son titre prend toute la largeur : à deux sur une ligne, ils débordaient.
             HStack(spacing: 6) {
@@ -210,24 +233,27 @@ struct RowView: View {
             }
         }
         .disabled(model.busy != nil)
-        if let offer = row.offer, !offer.notes.isEmpty {
-            DisclosureGroup(L("Notes et boot-args", "Notes and boot-args"), isExpanded: $showsNotes) {
-                ForEach(row.bootArgs) { arg in
-                    HStack {
-                        Text(arg.name).font(.callout.monospaced())
-                        Spacer()
-                        if arg.active && arg.maybeRemoved {
-                            Text(L("actif, mais peut-être retiré", "on, but maybe removed")).foregroundStyle(.orange)
-                        } else {
-                            Text(arg.active ? L("actif", "on") : L("absent", "off")).foregroundStyle(arg.active ? .green : .secondary)
+        if !row.changelog.isEmpty {
+            DisclosureGroup(L("Changelog", "Changelog") + (row.offer.map { " · " + $0.tag } ?? ""),
+                            isExpanded: Binding(get: { showsNotes ?? (row.status == .update) }, set: { showsNotes = $0 })) {
+                if !row.bootArgs.isEmpty {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(L("Boot-args cités", "Boot-args mentioned")).font(.caption.bold())
+                        ForEach(row.bootArgs) { arg in
+                            HStack {
+                                Text(arg.name).monospaced()
+                                Spacer()
+                                if arg.active && arg.maybeRemoved {
+                                    Text(L("actif, mais peut-être retiré", "on, but maybe removed")).foregroundStyle(.orange)
+                                } else {
+                                    Text(arg.active ? L("actif", "on") : L("absent", "off")).foregroundStyle(arg.active ? .green : .secondary)
+                                }
+                            }
+                            .font(.caption)
                         }
                     }
-                    .font(.caption)
                 }
-                ScrollView {
-                    Text(offer.notes).font(.caption).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
-                }
-                .frame(maxHeight: 220)
+                ScrollView { ChangelogText(text: row.changelog) }.frame(maxHeight: 200)
             }
         }
     }
@@ -286,5 +312,40 @@ struct AddView: View {
         let text = link
         dismiss()
         Task { await model.add(text) }
+    }
+}
+
+/// Le Markdown des notes, ligne par ligne : titres, listes, gras et liens.
+struct ChangelogText: View {
+    let text: String
+
+    var body: some View {
+        LazyVStack(alignment: .leading, spacing: 3) {
+            ForEach(Array(text.replacingOccurrences(of: "\r", with: "").components(separatedBy: "\n").enumerated()), id: \.offset) { _, line in
+                view(of: line)
+            }
+        }
+        .font(.caption).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    @ViewBuilder private func view(of line: String) -> some View {
+        let clean = line.trimmingCharacters(in: .whitespaces)
+        if clean.isEmpty || clean.hasPrefix("```") || clean.hasPrefix("|--") || clean.hasPrefix("| --") {
+            EmptyView()
+        } else if clean.hasPrefix("#") {
+            Text(inline(String(clean.drop { $0 == "#" || $0 == " " }))).font(.callout.bold()).padding(.top, 5)
+        } else if clean.hasPrefix("- ") || clean.hasPrefix("* ") {
+            HStack(alignment: .firstTextBaseline, spacing: 5) {
+                Text(verbatim: "•")
+                Text(inline(String(clean.dropFirst(2))))
+            }
+            .padding(.leading, line.hasPrefix(" ") ? 12 : 0)
+        } else {
+            Text(inline(clean))
+        }
+    }
+
+    private func inline(_ s: String) -> AttributedString {
+        (try? AttributedString(markdown: s, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))) ?? AttributedString(s)
     }
 }
