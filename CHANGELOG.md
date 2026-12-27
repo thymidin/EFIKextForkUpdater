@@ -5,8 +5,11 @@ All notable changes to EFIKextForkUpdater. Each release's notes on GitHub are ta
 ## [0.1.0] - 2026-12-27
 
 ### Added
-- Follows the GitHub releases of kext forks: NootedRed (steve12311), ForbiddenItlwm and BTLEAdvFixup, RyzenStatus kexts. You can add others.
+- Reads the EFI and recognizes its kexts. The usual ones (Lilu, VirtualSMC, AppleALC…) are followed right away; for the others, the app suggests known repositories.
+- Any repository can be added from its link, on GitHub, Forgejo or Gitea. The app opens its zips, finds the kexts you have and picks the build for your macOS.
+- Channel: Release or Pre-release, and Latest build from Dortania for the usual kexts.
+- Variant: Release, Research Release or Debug, when the repository publishes them.
 - Compares the kexts themselves, because forks often keep the same version number from one build to the next.
-- Replaces kexts in the EFI in one click, after a backup, and can put the older ones back.
+- Replaces kexts in one click, after a backup, and can put the older ones back. Any kext can be left out of updates.
 - Never changes config.plist. Shows which boot-args the release notes mention, and whether you have them.
-- Picks the build made for your macOS, and checks Lilu's version, OpenCore Vault and the kext's layout before installing.
+- Checks Lilu's version, OpenCore Vault and the kext's layout before installing.

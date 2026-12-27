@@ -14,7 +14,7 @@ cp Resources/AppIcon.icns LICENSE "$APP/Contents/Resources/"
     echo '}'
 } > build/Embedded.swift
 xcrun swiftc -O -whole-module-optimization -swift-version 5 -parse-as-library -module-name "$NAME" \
-    -target x86_64-apple-macosx14.0 -sdk "$(xcrun --show-sdk-path)" -o "$APP/Contents/MacOS/$NAME" Sources/*.swift build/Embedded.swift
+    -target x86_64-apple-macosx13.0 -sdk "$(xcrun --show-sdk-path)" -o "$APP/Contents/MacOS/$NAME" Sources/*.swift build/Embedded.swift
 xattr -cr "$APP"
 codesign --force -s - "$APP"
 codesign --verify --strict "$APP"

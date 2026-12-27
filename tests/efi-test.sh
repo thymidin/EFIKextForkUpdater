@@ -34,14 +34,14 @@ ok() { if eval "$2"; then echo "ok    $1"; else echo "ÉCHEC $1"; bad=1; fi; }
 S="$HERE/Resources/efi.sh"; KX="$T/disk0s1/EFI/OC/Kexts"; U="$(id -u)"
 cp -R "$T/disk0s1/EFI" "$T/origine"
 
-out="$(bash "$S" scan "$T/lu" auto "$U" NootedRed BTLEAdvFixup ForbiddenItlwm AMDRyzenCPUPowerManagement SMCAMDProcessor AMDCCDScheduler)"
+out="$(bash "$S" scan "$T/lu" auto "$U")"
 ok "lecture : partition trouvée sans boot-path" '[ "$out" = PART=disk0s1 ]'
-ok "lecture : variantes et binaires copiés" '[ -f "$T/lu/kexts/BTLEAdvFixup-Tahoe.kext/Contents/MacOS/BTLEAdvFixup" ] && [ ! -f "$T/lu/kexts/Lilu.kext/Contents/MacOS/Lilu" ]'
+ok "lecture : kexts copiés en entier" 'diff -r "$T/lu/kexts" "$T/origine/OC/Kexts"'
 ok "lecture : EFI démontée et intacte" '[ ! -f "$T/disk0s1.on" ] && diff -r "$T/origine" "$T/disk0s1/EFI"'
 touch "$T/bootpath"; mkdir -p "$T/disk1s1/EFI/OC/Kexts"; touch "$T/disk1s1/EFI/OC/config.plist"
-ok "boot-path choisit entre deux OpenCore" '[ "$(bash "$S" scan "$T/lu2" auto "$U" X)" = PART=disk0s1 ]'
+ok "boot-path choisit entre deux OpenCore" '[ "$(bash "$S" scan "$T/lu2" auto "$U")" = PART=disk0s1 ]'
 rm "$T/bootpath"
-ok "deux OpenCore sans boot-path : demande" 'bash "$S" scan "$T/lu3" auto "$U" X 2>&1 | grep -q "CHOIX: disk0s1 disk1s1"'
+ok "deux OpenCore sans boot-path : demande" 'bash "$S" scan "$T/lu3" auto "$U" 2>&1 | grep -q "CHOIX: disk0s1 disk1s1"'
 
 bash "$S" install "$NEWK" disk0s1 "$T/sauv" "$U" "$T/lu/kexts" >/dev/null; code=$?
 ok "installation réussie" '[ $code -eq 0 ]'

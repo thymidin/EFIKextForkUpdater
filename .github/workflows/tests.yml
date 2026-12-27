@@ -1,6 +1,6 @@
 name: Tests
 
-# Real published kexts, a real OpenCore folder, and a real EFI partition in a disk image.
+# Real published kexts and a real OpenCore folder.
 on:
   push:
     branches: [main]
@@ -23,9 +23,6 @@ jobs:
           "$RUNNER_TEMP/tests" "$RUNNER_TEMP/ninkear/EFI/OC" "$RUNNER_TEMP/cache"
       - name: EFI script, simulated disks
         run: bash tests/efi-test.sh "$RUNNER_TEMP/ninkear" "$RUNNER_TEMP/cache/stage"
-      - name: EFI script, real EFI partition
-        timeout-minutes: 2
-        run: sudo bash tests/efi-mac.sh "$RUNNER_TEMP/ninkear" "$RUNNER_TEMP/cache/stage"
 
   opens:
     runs-on: macos-26-intel

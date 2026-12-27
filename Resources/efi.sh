@@ -1,6 +1,6 @@
 #!/bin/bash
 # Seule partie de EFIKextForkUpdater lancée en administrateur. Ne modifie jamais config.plist.
-#   scan    <sortie> <partition|auto> <uid> <kext>...     lit l'EFI
+#   scan    <sortie> <partition|auto> <uid>     lit l'EFI
 #   install <nouveaux> <partition> <sauvegarde> <uid> <lecture>   remplace des kexts déjà présents
 set -eu
 export LC_ALL=C COPYFILE_DISABLE=1
@@ -68,7 +68,7 @@ rollback() {
 
 case "${1:-}" in
 scan)
-    OUT="$2"; WANT="$3"; OWNER="$4"; shift 4
+    OUT="$2"; WANT="$3"; OWNER="$4"
     if [ "$WANT" = auto ]; then WANT="$(find_part)"; fi
     trap rollback EXIT
     attach "$WANT" || die "Impossible de monter $WANT.|Could not mount $WANT."
@@ -76,13 +76,7 @@ scan)
     mkdir -p "$OUT/kexts"
     cp "$MNT/EFI/OC/config.plist" "$OUT/config.plist"
     for k in "$MNT/EFI/OC/Kexts"/*.kext; do
-        [ -f "$k/Contents/Info.plist" ] || continue
-        d="$OUT/kexts/$(basename "$k")/Contents"
-        mkdir -p "$d/MacOS"
-        cp "$k/Contents/Info.plist" "$d/"
-        for name in "$@"; do
-            if [ -f "$k/Contents/MacOS/$name" ]; then cp "$k/Contents/MacOS/$name" "$d/MacOS/"; fi
-        done
+        if [ -d "$k" ]; then $CP "$k" "$OUT/kexts/"; fi
     done
     chown -R "$OWNER" "$OUT"
     echo "PART=$PART"
@@ -102,10 +96,8 @@ install)
         name="$(basename "$k")"
         [ -d "$KX/$name" ] || die "$name n'est plus dans l'EFI.|$name is no longer in the EFI."
         # L'EFI a pu être modifiée à la main depuis la dernière lecture.
-        for f in "$SEEN/$name/Contents/Info.plist" "$SEEN/$name/Contents/MacOS"/*; do
-            cmp -s "$f" "$KX/$name/${f#"$SEEN/$name/"}" ||
-                die "$name a changé depuis la dernière lecture : relis l'EFI.|$name changed since the last read: read the EFI again."
-        done
+        diff -r "$SEEN/$name" "$KX/$name" >/dev/null ||
+            die "$name a changé depuis la dernière lecture : relis l'EFI.|$name changed since the last read: read the EFI again."
         $CP "$KX/$name" "$BACKUP/kexts/$name"
         diff -r "$KX/$name" "$BACKUP/kexts/$name" >/dev/null || die "La sauvegarde de $name est incomplète.|The backup of $name is incomplete."
     done

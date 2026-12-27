@@ -19,61 +19,102 @@ func efi(_ bundle: String) -> Kext { installed.first { $0.bundle == bundle }! }
 func asset(_ repo: String, _ tag: String, _ name: String, _ digest: String? = nil) -> Asset {
     Asset(name: name, browser_download_url: "https://github.com/\(repo)/releases/download/\(tag)/\(name)", digest: digest)
 }
-func release(_ repo: String, _ tag: String, _ pre: Bool, _ names: [String], _ digests: [String: String] = [:]) -> Release {
-    Release(tag_name: tag, prerelease: pre, draft: false, body: nil, html_url: "", published_at: nil,
-            assets: names.map { asset(repo, tag, $0, digests[$0]) })
+func offer(_ repo: String, _ tag: String, _ names: [String], _ digests: [String: String] = [:]) -> Offer {
+    Offer(tag: tag, url: "", notes: "", date: "", assets: names.map { asset(repo, tag, $0, digests[$0]) })
 }
-
-let noted = Source.defaults[0], wifi = Source.defaults[1], ryzen = Source.defaults[2]
-let nred = release(noted.repo, "v1.0.0-pre-release.4", true,
-                   ["NootedRed-1.0.0-DEBUG.zip", "NootedRed-1.0.0-RELEASE.zip", "NootedRed-1.0.0-RESEARCH_RELEASE.zip"])
+func github(_ tag: String, _ pre: Bool) -> Release {
+    Release(tag_name: tag, prerelease: pre, draft: false, body: nil, html_url: "", published_at: nil, assets: [])
+}
+var red = Source(repo: "steve12311/NootedRed", kexts: ["NootedRed"], channel: .pre)
+let wifi = Source(repo: "retropineaple/ForbiddenItlwm", kexts: ["ForbiddenItlwm", "BTLEAdvFixup"])
+let ryzen = Source(repo: "DrogaBox/ryzenstatus-utils", kexts: [])
+let redOffer = offer(red.repo, "v1.0.0-pre-release.4", ["NootedRed-1.0.0-DEBUG.zip", "NootedRed-1.0.0-RELEASE.zip", "NootedRed-1.0.0-RESEARCH_RELEASE.zip"])
 let systems = ["Sequoia", "Sonoma", "Tahoe", "Ventura"]
-let beta = release(wifi.repo, "v0.7.0-beta.4", false,
-                   systems.flatMap { ["BTLEAdvFixup-0.9.13-\($0).zip", "ForbiddenItlwm-0.7.0-beta.4-\($0).zip"] } + ["SHA256SUMS.txt"],
-                   ["BTLEAdvFixup-0.9.13-Tahoe.zip": "sha256:1dfa5d337fa7f2b1a4845e6417c2211a6c89f9a520cf970eabeb7b99d5baca62",
-                    "BTLEAdvFixup-0.9.13-Sequoia.zip": "sha256:0000"])
-let alpha = release(wifi.repo, "v0.8.0-alpha.2", true, ["ForbiddenItlwm-0.8.0-alpha.2-Tahoe.zip"])
-let status = release(ryzen.repo, "v1.98.0", false, ["RyzenStatus-1.98.0.dmg"])
+let beta = offer(wifi.repo, "v0.7.0-beta.4", systems.flatMap { ["BTLEAdvFixup-0.9.13-\($0).zip", "ForbiddenItlwm-0.7.0-beta.4-\($0).zip"] },
+                 ["BTLEAdvFixup-0.9.13-Tahoe.zip": "sha256:1dfa5d337fa7f2b1a4845e6417c2211a6c89f9a520cf970eabeb7b99d5baca62",
+                  "BTLEAdvFixup-0.9.13-Sequoia.zip": "sha256:0000"])
+let tree = #"{"tree":[{"path":"README.md"},{"path":"ReleaseAssets/AMDCCDScheduler-Kext.zip"},{"path":"ReleaseAssets/AMDRyzenCPUPowerManagement-Kexts.zip"},{"path":"ReleaseAssets/GPU-Package.zip"}]}"#
+let status = Offer(tag: "v1.98.0", url: "", notes: "", date: "", assets: Downloader.zips(inTree: Data(tree.utf8), source: ryzen, tag: "v1.98.0"))
 
-check(try Pick.release([nred], for: noted) == nred, "NootedRed : préversion acceptée")
-check(try Pick.release([alpha, beta], for: wifi) == beta, "ForbiddenItlwm : l'alpha est ignorée")
-check(try Pick.release([status], for: ryzen) == status, "RyzenStatus : release sans zip acceptée")
-fails("dépôt sans release") { _ = try Pick.release([], for: wifi) }
-check(try Pick.asset(nred.assets, kext: "NootedRed", macOS: 26).name == "NootedRed-1.0.0-RELEASE.zip", "NootedRed : zip RELEASE")
-check(try Pick.asset(beta.assets, kext: "ForbiddenItlwm", macOS: 26).name.hasSuffix("4-Tahoe.zip"), "ForbiddenItlwm : zip Tahoe")
-check(try Pick.asset(beta.assets, kext: "BTLEAdvFixup", macOS: 15).name.hasSuffix("13-Sequoia.zip"), "BTLEAdvFixup : zip Sequoia")
-fails("macOS 27 sans kext") { _ = try Pick.asset(beta.assets, kext: "ForbiddenItlwm", macOS: 27) }
+func link(_ s: String) -> String? { Source.parse(s).map { $0.name + " " + $0.api } }
+check(link("https://github.com/laobamac/SimpleHDA/releases") == "laobamac/SimpleHDA https://api.github.com/repos/laobamac/SimpleHDA", "lien GitHub")
+check(link("https://chefkiss.dev/applehax/forgedinvariant/") == "git.chefkiss.dev/applehax/forgedinvariant https://git.chefkiss.dev/api/v1/repos/applehax/forgedinvariant", "lien ChefKiss")
+check(link("acidanthera/Lilu") == "acidanthera/Lilu https://api.github.com/repos/acidanthera/Lilu" && link("Lilu") == nil, "auteur/nom")
+check(try Pick.release([github("a2", true), github("b1", false)], channel: .release).tag_name == "b1", "canal Release")
+check(try Pick.release([github("a2", true), github("b1", false)], channel: .pre).tag_name == "a2", "canal Pre-release")
+fails("que des pre-releases") { _ = try Pick.release([github("a2", true)], channel: .release) }
+fails("dépôt sans release") { _ = try Pick.release([], channel: .pre) }
+check(redOffer.variants == [.release, .research, .debug], "variantes publiées reconnues")
+check(Variant(fileName: "DebugEnhancer-1.1.2-RELEASE.zip") == .release, "DebugEnhancer n'est pas une variante Debug")
+func file(_ o: Offer, _ k: String, _ v: Variant = .release, _ m: Int = 26, _ c: String? = nil) throws -> [String] {
+    try Pick.candidates(o, kext: k, variant: v, macOS: m, choice: c).map(\.name)
+}
+check(try file(redOffer, "NootedRed") == ["NootedRed-1.0.0-RELEASE.zip"], "NootedRed Release")
+check(try file(redOffer, "NootedRed", .research) == ["NootedRed-1.0.0-RESEARCH_RELEASE.zip"], "NootedRed Research Release")
+check(try file(redOffer, "NootedRed", .debug) == ["NootedRed-1.0.0-DEBUG.zip"], "NootedRed Debug")
+check(try file(beta, "ForbiddenItlwm") == ["ForbiddenItlwm-0.7.0-beta.4-Tahoe.zip"], "ForbiddenItlwm Tahoe")
+check(try file(beta, "BTLEAdvFixup", .release, 15) == ["BTLEAdvFixup-0.9.13-Sequoia.zip"], "BTLEAdvFixup Sequoia")
+fails("macOS 27 sans kext") { _ = try file(beta, "ForbiddenItlwm", .release, 27) }
+fails("variante absente") { _ = try file(beta, "ForbiddenItlwm", .debug) }
+let two = offer("x/y", "1", ["AirportItlwm_v2.4.0_stable_Tahoe26.1.kext.zip", "AirportItlwm_v2.4.0_Tahoe_lite.zip"])
+check(try file(two, "AirportItlwm").count == 2, "ambiguïté conservée")
+check(try file(two, "AirportItlwm", .release, 26, "AirportItlwm_v2.3.0_Tahoe_lite.zip") == ["AirportItlwm_v2.4.0_Tahoe_lite.zip"], "choix retenu pour la version suivante")
+check(MacOS.named(in: "AirportItlwm_v2.3.0_stable_BigSur.kext.zip") == 11, "Big Sur")
 check(MacOS.fromKernel("24.0.0") == 15 && MacOS.fromKernel("25.0.0") == 26, "noyau vers macOS")
 check(config.macOS(for: "BTLEAdvFixup-Sequoia.kext", current: 26) == 15, "variante Sequoia reconnue")
-check(config.macOS(for: "NootedRed.kext", current: 26) == 26, "kext sans variante")
 
 let loader = Downloader(cache: cache)
+let names = installed.map(\.executable)
+func known(_ source: Source, _ offer: Offer) async throws -> [String] {
+    try await loader.contents(of: offer, source: source, installed: names, macOS: 26).filter(names.contains)
+}
+let foundRyzen = try await known(ryzen, status), foundWifi = try await known(wifi, beta), foundRed = try await known(red, redOffer)
+check(foundRyzen == ["AMDCCDScheduler", "AMDRyzenCPUPowerManagement", "SMCAMDProcessor"], "RyzenStatus reconnu sans rien préciser \(foundRyzen)")
+check(foundWifi == ["BTLEAdvFixup", "ForbiddenItlwm"] && foundRed == ["NootedRed"], "ForbiddenItlwm et NootedRed reconnus")
+
+let catalog = try await Dortania.load()
+let usual = installed.filter { catalog.products[Dortania.product(of: $0.executable)] != nil }
+print("      Dortania :", usual.map(\.executable).joined(separator: " "))
+print("      sans source :", installed.filter { k in !k.executable.isEmpty && !usual.contains { $0.bundle == k.bundle } }.map(\.executable).joined(separator: " "))
+check(catalog.products["Lilu"]?.repo == "acidanthera/Lilu" && catalog.products["Lilu"]?.offer.variants == [.release, .debug], "catalogue Dortania")
+var pairs: [(String, Kext)] = []
+for old in usual {
+    let product = Dortania.product(of: old.executable), entry = catalog.products[product]!
+    let source = Source(repo: entry.repo, product: product, kexts: [old.executable], channel: .build)
+    do {
+        let new = try await loader.kext(old.executable, of: source, in: entry.offer, macOS: 26)
+        print("      \(old.bundle) : \(old.version) -> \(entry.offer.tag) : \(try compare(installed: old, published: new))")
+        pairs.append((old.bundle, new))
+    } catch { check(false, "Dortania \(old.bundle) : \(error)") }
+}
+var debug = Source(repo: "acidanthera/Lilu", product: "Lilu", kexts: ["Lilu"], channel: .build, variant: .debug)
+let debugLilu = try await loader.kext("Lilu", of: debug, in: catalog.products["Lilu"]!.offer, macOS: 26)
+check(try compare(installed: pairs.first { $0.0 == "Lilu.kext" }!.1, published: debugLilu) == .update, "Release et Debug distinguées")
+
+let newRed = try await loader.kext("NootedRed", of: red, in: redOffer, macOS: 26)
 let newRyzen = try await loader.kext("AMDRyzenCPUPowerManagement", of: ryzen, in: status, macOS: 26)
-let newSMC = try await loader.kext("SMCAMDProcessor", of: ryzen, in: status, macOS: 26)
-let newCCD = try await loader.kext("AMDCCDScheduler", of: ryzen, in: status, macOS: 26)
 let newBT = try await loader.kext("BTLEAdvFixup", of: wifi, in: beta, macOS: 26)
-let newWifi = try await loader.kext("ForbiddenItlwm", of: wifi, in: beta, macOS: 26)
-let newRed = try await loader.kext("NootedRed", of: noted, in: nred, macOS: 26)
 do { _ = try await loader.kext("BTLEAdvFixup", of: wifi, in: beta, macOS: 15); check(false, "SHA-256 faux refusé") }
 catch { print("ok    SHA-256 faux refusé -> \(error.localizedDescription)") }
-
-let pairs: [(String, Kext)] = [("AMDRyzenCPUPowerManagement.kext", newRyzen), ("SMCAMDProcessor.kext", newSMC),
-    ("AMDCCDScheduler.kext", newCCD), ("BTLEAdvFixup-Tahoe.kext", newBT), ("ForbiddenItlwm-Tahoe.kext", newWifi), ("NootedRed.kext", newRed)]
-for (bundle, new) in pairs {
-    let old = efi(bundle)
-    print("      \(bundle) : \(old.version) -> \(new.version) : \(try compare(installed: old, published: new))  libs \(new.libraries.filter { !$0.key.hasPrefix("com.apple") })")
+check(try compare(installed: efi("BTLEAdvFixup-Tahoe.kext"), published: newBT) == .same, "kext identique reconnu")
+check(try compare(installed: efi("NootedRed.kext"), published: newRed) == .update, "NootedRed 1.0.0 -> 1.0.0 : mise à jour vue")
+check(try compare(installed: newRyzen, published: efi("AMDRyzenCPUPowerManagement.kext")) == .newer, "kext plus récent reconnu")
+fails("SMCAMDProcessor seul, sans son kext jumeau") {
+    try config.check(new: try Kext(Downloader.kexts(in: cache).first { $0.executable == "SMCAMDProcessor" }!.url), as: "SMCAMDProcessor.kext", installed: installed, alongside: [])
 }
-check(try compare(installed: newRed, published: newRed) == .same, "kext identique reconnu")
-check(try compare(installed: newRyzen, published: efi("AMDRyzenCPUPowerManagement.kext")) == .newer, "kext plus récent jamais rétrogradé")
+for (bundle, kext) in [("NootedRed.kext", newRed), ("AMDRyzenCPUPowerManagement.kext", newRyzen),
+                       ("SMCAMDProcessor.kext", try await loader.kext("SMCAMDProcessor", of: ryzen, in: status, macOS: 26))] { pairs.append((bundle, kext)) }
 
 let staging = cache.appendingPathComponent("stage")
 try stage(pairs.map { ($0.0, $0.1) }, in: staging, config: config, installed: installed)
-check(FileManager.default.fileExists(atPath: staging.path + "/BTLEAdvFixup-Tahoe.kext/Contents/MacOS/BTLEAdvFixup"), "noms de l'EFI conservés")
+check(FileManager.default.fileExists(atPath: staging.path + "/NootedRed.kext/Contents/MacOS/NootedRed"), "\(pairs.count) kexts préparés ensemble")
 var vaulted = config; vaulted.vault = "Secure"
 fails("Vault actif") { try vaulted.check(new: newRed, as: "NootedRed.kext", installed: installed, alongside: []) }
 var oldLilu = efi("Lilu.kext"); oldLilu.info["CFBundleVersion"] = "1.0.0"
 fails("Lilu trop ancien") { try config.check(new: newRed, as: "NootedRed.kext", installed: [oldLilu], alongside: []) }
+fails("Lilu rétrogradé trop bas") { try config.check(new: oldLilu, as: "Lilu.kext", installed: installed, alongside: [oldLilu]) }
 
+print("      dépôts proposés :", names.flatMap(Known.repos).count)
 let notes = "Recommended:\n```text\n-NRedDisplayFix -NRedVideoFix -NRedUMA\n```\n| `NRedECFix=0` | x |\nThe obsolete `-NRedNoVCNMinOn` boot argument has been removed.\n`ioreg -l -w0`"
 let args = Notes.bootArgs(in: notes, active: config.bootArgs + ["-NRedNoVCNMinOn"])
 print("     ", args.map { "\($0.name)\($0.active ? "+" : "-")\($0.maybeRemoved ? "!" : "")" })

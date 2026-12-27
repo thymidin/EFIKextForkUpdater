@@ -2,33 +2,37 @@ import AppKit
 import ServiceManagement
 import UserNotifications
 
-/// La dernière release connue d'un dépôt.
-struct Latest: Codable, Equatable {
-    var tag: String
-    var url: String
-    var notes: String
-    var date: String
-}
-
 enum Status: Equatable {
-    case unknown, checking, upToDate, update, newer, absent, failed(String)
+    case unknown, checking, upToDate, update, newer, skipped, absent, choose([String]), failed(String)
 }
 
 struct Installed: Equatable, Identifiable {
     var bundle: String
+    var executable: String
     var version: String
+    var published = ""
     var status: Status
     var id: String { bundle }
 }
 
 struct Row: Identifiable {
     var source: Source
-    var latest: Latest?
+    var offer: Offer?
     var status: Status = .unknown
     var kexts: [Installed] = []
     var bootArgs: [BootArg] = []
     var warning: String?
-    var id: String { source.repo }
+    var id: String { source.id }
+    var title: String { source.product ?? (source.kexts.isEmpty ? source.repo : source.kexts.joined(separator: " + ")) }
+}
+
+/// Un kext de l'EFI dont personne ne connaît encore le dépôt.
+struct Orphan: Identifiable {
+    var bundle: String
+    var executable: String
+    var version: String
+    var repos: [String]
+    var id: String { bundle }
 }
 
 struct Backup: Identifiable {
@@ -43,6 +47,7 @@ final class Model: ObservableObject {
     static let shared = Model()
 
     @Published private(set) var rows: [Row] = []
+    @Published private(set) var orphans: [Orphan] = []
     @Published private(set) var backups: [Backup] = []
     @Published private(set) var busy: String?
     private(set) var isWriting = false
@@ -60,7 +65,19 @@ final class Model: ObservableObject {
     private var snapshot: URL { support.appendingPathComponent("EFI") }
     private var stageFolder: URL { support.appendingPathComponent("Stage") }
     private var backupsFolder: URL { support.appendingPathComponent("Backups") }
-    private var sources: [Source] { didSet { save(sources, "sources") } }
+    private var sources: [Source] { didSet { save(sources, "sources2") } }
+    /// Kexts que l'utilisateur ne veut pas mettre à jour, par nom de dossier.
+    private var skipped: Set<String> {
+        get { Set(defaults.stringArray(forKey: "skipped") ?? []) }
+        set { defaults.set(newValue.sorted(), forKey: "skipped") }
+    }
+    /// Kexts usuels que l'utilisateur ne veut plus suivre.
+    private var dismissed: Set<String> {
+        get { Set(defaults.stringArray(forKey: "dismissed") ?? []) }
+        set { defaults.set(newValue.sorted(), forKey: "dismissed") }
+    }
+    private var catalog: (date: Date, value: Dortania)?
+    private var known: [String: (date: Date, value: [Release])] = [:]
     private var partition: String? {
         get { defaults.string(forKey: "partition") }
         set { defaults.set(newValue, forKey: "partition") }
@@ -74,13 +91,14 @@ final class Model: ObservableObject {
             .appendingPathComponent("EFIKextForkUpdater")
         loader = Downloader(cache: FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("EFIKextForkUpdater"))
-        sources = (defaults.data(forKey: "sources")).flatMap { try? JSONDecoder().decode([Source].self, from: $0) } ?? Source.defaults
+        sources = (defaults.data(forKey: "sources2")).flatMap { try? JSONDecoder().decode([Source].self, from: $0) } ?? []
         // config.plist contient le numéro de série : dossier réservé à l'utilisateur.
         try? files.createDirectory(at: support, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         lastCheck = defaults.object(forKey: "lastCheck") as? Date
         rows = sources.map { Row(source: $0) }
         readSnapshotDate()
         loadBackups()
+        findOrphans()
     }
 
     private func save<T: Encodable>(_ value: T, _ key: String) {
@@ -99,15 +117,15 @@ final class Model: ObservableObject {
         busy = L("Lecture de l'EFI…", "Reading the EFI…")
         let out = support.appendingPathComponent("EFI-new")
         try? files.removeItem(at: out)
-        let names = Set(sources.flatMap(\.kexts)).sorted()
         do {
-            let text = try await Root.run(["scan", out.path, chosen ?? partition ?? "auto", String(getuid())] + names,
+            let text = try await Root.run(["scan", out.path, chosen ?? partition ?? "auto", String(getuid())],
                                           reason: L("EFIKextForkUpdater veut lire les kexts de ta partition EFI.",
                                                     "EFIKextForkUpdater wants to read the kexts on your EFI partition."))
             partition = Root.value("PART", in: text)
             try? files.removeItem(at: snapshot)
             try files.moveItem(at: out, to: snapshot)
             readSnapshotDate()
+            await followUsualKexts()
             busy = nil
             await check()
         } catch {
@@ -126,27 +144,29 @@ final class Model: ObservableObject {
 
     // MARK: Vérification
 
-    func check(notify: Bool = false) async {
+    /// Vérifie toutes les sources, ou une seule après un changement de réglage.
+    func check(only: String? = nil, notify: Bool = false) async {
         guard busy == nil else { return }
-        busy = L("Recherche sur GitHub…", "Checking GitHub…")
+        busy = L("Recherche des versions…", "Looking for versions…")
         defer { busy = nil }
-        let before = Set(updates.map { "\($0.id) \($0.latest?.tag ?? "")" })
+        if only == nil { known = [:]; catalog = nil }
         let config = try? OCConfig(snapshot.appendingPathComponent("config.plist"))
         let kexts = installedKexts()
-        for source in sources {
-            set(source.repo) { $0.status = .checking }
+        for source in sources where only == nil || only == source.id {
+            set(source.id) { $0.source = source; $0.status = .checking }
             let row = await examine(source, config: config, kexts: kexts)
-            set(source.repo) { $0 = row }
+            set(source.id) { $0 = row }
         }
+        guard only == nil else { return }
         lastCheck = Date()
         defaults.set(lastCheck, forKey: "lastCheck")
         newVersion = await SelfUpdate.available()
-        let fresh = updates.filter { !before.contains("\($0.id) \($0.latest?.tag ?? "")") && !wasAnnounced($0) }
+        let fresh = updates.filter { !wasAnnounced($0) }
         if notify, !fresh.isEmpty { announce(fresh) }
     }
 
-    private func set(_ repo: String, _ change: (inout Row) -> Void) {
-        if let i = rows.firstIndex(where: { $0.id == repo }) { change(&rows[i]) }
+    private func set(_ id: String, _ change: (inout Row) -> Void) {
+        if let i = rows.firstIndex(where: { $0.id == id }) { change(&rows[i]) }
     }
 
     private func installedKexts() -> [Kext] {
@@ -155,39 +175,68 @@ final class Model: ObservableObject {
             .compactMap { try? Kext(folder.appendingPathComponent($0)) }
     }
 
+    private func dortania() async throws -> Dortania {
+        if let catalog, -catalog.date.timeIntervalSinceNow < 600 { return catalog.value }
+        let value = try await Dortania.load()
+        catalog = (Date(), value)
+        return value
+    }
+
+    /// La version du canal choisi.
+    private func offer(for source: Source) async throws -> Offer {
+        if source.channel == .build, let product = source.product {
+            guard let entry = try await dortania().products[product] else {
+                throw Problem(L("\(product) n'est plus dans le catalogue de Dortania.", "\(product) is no longer in the Dortania catalog."))
+            }
+            return entry.offer
+        }
+        var list: [Release]
+        if let kept = known[source.id], -kept.date.timeIntervalSinceNow < 600 { list = kept.value } else {
+            list = try await Downloader.releases(source)
+            known[source.id] = (Date(), list)
+        }
+        return try await Downloader.offer(Pick.release(list, channel: source.channel), source: source)
+    }
+
     private func examine(_ source: Source, config: OCConfig?, kexts: [Kext]) async -> Row {
         var row = Row(source: source)
         do {
-            let release = try await Pick.release(Downloader.releases(source.repo), for: source)
-            let notes = release.body ?? ""
-            row.latest = Latest(tag: release.tag_name, url: release.html_url, notes: notes, date: String((release.published_at ?? "").prefix(10)))
-            save(release, "release " + source.repo)
-            guard let config else { row.status = .unknown; return row }
-            row.bootArgs = Notes.bootArgs(in: notes, active: config.bootArgs)
-            row.warning = companionWarning(source, tag: release.tag_name)
+            let offer = try await offer(for: source)
+            row.offer = offer
+            guard let config else { return row }
+            row.bootArgs = Notes.bootArgs(in: offer.notes, active: config.bootArgs)
+            row.warning = companionWarning(source, tag: offer.tag)
             for old in kexts where source.kexts.contains(old.executable) {
-                var item = Installed(bundle: old.bundle, version: old.version, status: .upToDate)
-                do {
-                    let macOS = config.macOS(for: old.bundle, current: MacOS.current)
-                    let new = try await loader.kext(old.executable, of: source, in: release, macOS: macOS)
-                    let verdict = try await Task.detached { try compare(installed: old, published: new) }.value
-                    item.status = verdict == .same ? .upToDate : verdict == .newer ? .newer : .update
-                } catch { item.status = .failed(error.localizedDescription) }
+                var item = Installed(bundle: old.bundle, executable: old.executable, version: old.version, status: .skipped)
+                if !skipped.contains(old.bundle) {
+                    do {
+                        let macOS = config.macOS(for: old.bundle, current: MacOS.current)
+                        let new = try await loader.kext(old.executable, of: source, in: offer, macOS: macOS)
+                        let verdict = try await Task.detached { try compare(installed: old, published: new) }.value
+                        item.published = new.version
+                        item.status = verdict == .same ? .upToDate : verdict == .newer ? .newer : .update
+                    } catch let error as Ambiguous { item.status = .choose(error.files) }
+                    catch { item.status = .failed(error.localizedDescription) }
+                }
                 row.kexts.append(item)
             }
-            let all = row.kexts.map(\.status)
-            if let failure = all.first(where: { if case .failed = $0 { return true } else { return false } }) { row.status = failure }
-            else if all.isEmpty { row.status = .absent }
-            else if all.contains(.update) { row.status = .update }
-            else { row.status = all.contains(.newer) ? .newer : .upToDate }
+            row.status = summary(row.kexts.map(\.status))
         } catch {
             row.status = .failed(error.localizedDescription)
         }
         return row
     }
 
+    private func summary(_ all: [Status]) -> Status {
+        for status in all { if case .failed = status { return status } }
+        for status in all { if case .choose = status { return status } }
+        if all.isEmpty { return .absent }
+        for status in [Status.update, .newer, .upToDate] where all.contains(status) { return status }
+        return .skipped
+    }
+
     private func companionWarning(_ source: Source, tag: String) -> String? {
-        guard let path = source.companion, let version = Bundle(url: URL(fileURLWithPath: path))?
+        guard let path = Known.companions[source.id], let version = Bundle(url: URL(fileURLWithPath: path))?
             .object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String else { return nil }
         let wanted = tag.hasPrefix("v") ? String(tag.dropFirst()) : tag
         guard versionIsNewer(wanted, than: version) else { return nil }
@@ -198,7 +247,8 @@ final class Model: ObservableObject {
 
     // MARK: Installation
 
-    func install(_ chosen: [Row]) async {
+    /// `goBack` : installer aussi une version plus ancienne que celle de l'EFI, demandé exprès.
+    func install(_ chosen: [Row], goBack: Bool = false) async {
         guard busy == nil, let partition, !chosen.isEmpty else { return }
         busy = L("Installation…", "Installing…")
         do {
@@ -206,13 +256,13 @@ final class Model: ObservableObject {
             let kexts = installedKexts()
             var items: [(bundle: String, new: Kext)] = []
             for row in chosen {
-                guard let data = defaults.data(forKey: "release " + row.id) else { continue }
-                let release = try JSONDecoder().decode(Release.self, from: data)
-                for old in kexts where row.kexts.contains(where: { $0.bundle == old.bundle && $0.status == .update }) {
+                guard let offer = row.offer else { continue }
+                for old in kexts where row.kexts.contains(where: { $0.bundle == old.bundle && ($0.status == .update || goBack && $0.status == .newer) }) {
                     let macOS = config.macOS(for: old.bundle, current: MacOS.current)
-                    items.append((old.bundle, try await loader.kext(old.executable, of: row.source, in: release, macOS: macOS)))
+                    items.append((old.bundle, try await loader.kext(old.executable, of: row.source, in: offer, macOS: macOS)))
                 }
             }
+            guard !items.isEmpty else { busy = nil; return }
             try stage(items, in: stageFolder, config: config, installed: kexts)
             try await place(partition)
             busy = nil
@@ -269,32 +319,94 @@ final class Model: ObservableObject {
 
     // MARK: Sources
 
-    func add(repo: String, kexts: [String], prereleases: Bool) async {
-        var name = repo.trimmingCharacters(in: .whitespacesAndNewlines)
-        if let range = name.range(of: "github.com/") { name = String(name[range.upperBound...]) }
-        let parts = name.split(separator: "/")
-        guard parts.count >= 2, !kexts.isEmpty else {
-            message = L("Il faut un dépôt (auteur/nom) et au moins un kext.", "Enter a repository (owner/name) and at least one kext.")
+    /// Les kexts usuels ont un dépôt connu de tous : ils sont suivis dès la lecture de l'EFI.
+    private func followUsualKexts() async {
+        guard let dortania = try? await dortania() else { findOrphans(); return }
+        let owned = Set(sources.flatMap(\.kexts))
+        for kext in installedKexts() where !kext.executable.isEmpty && !owned.contains(kext.executable) && !dismissed.contains(kext.executable) {
+            let product = Dortania.product(of: kext.executable)
+            guard let entry = dortania.products[product] else { continue }
+            if let i = sources.firstIndex(where: { $0.product == product }) {
+                if !sources[i].kexts.contains(kext.executable) { sources[i].kexts.append(kext.executable) }
+            } else {
+                sources.append(Source(repo: entry.repo, product: product, kexts: [kext.executable]))
+            }
+        }
+        refreshRows()
+    }
+
+    private func refreshRows() {
+        rows = sources.map { source in
+            guard var row = rows.first(where: { $0.id == source.id }) else { return Row(source: source) }
+            row.source = source
+            return row
+        }
+        findOrphans()
+    }
+
+    private func findOrphans() {
+        let owned = Set(sources.flatMap(\.kexts))
+        orphans = installedKexts().filter { !$0.executable.isEmpty && !owned.contains($0.executable) }.map {
+            Orphan(bundle: $0.bundle, executable: $0.executable, version: $0.version, repos: Known.repos(for: $0.executable))
+        }
+    }
+
+    /// Ajoute n'importe quel dépôt : ses zips sont ouverts et comparés aux kexts de l'EFI.
+    func add(_ link: String) async {
+        guard busy == nil else { return }
+        guard var source = Source.parse(link) else {
+            message = L("Colle le lien d'un dépôt, ou auteur/nom.", "Paste a repository link, or owner/name.")
             return
         }
-        name = "\(parts[0])/\(parts[1])"
-        let source = Source(repo: name, title: kexts.joined(separator: " + "), kexts: kexts, prereleases: prereleases)
-        sources.removeAll { $0.repo == name }
-        sources.append(source)
-        rows = sources.map { s in rows.first { $0.id == s.repo && s.repo != name } ?? Row(source: s) }
-        await readEFI()  // Le binaire du nouveau kext n'a pas encore été lu.
+        busy = L("Lecture de \(source.name)…", "Reading \(source.name)…")
+        do {
+            if source.host == nil, let entry = try? await dortania().products.first(where: { $0.value.repo.lowercased() == source.repo.lowercased() }) {
+                source.product = entry.key
+            }
+            let list = try await Downloader.releases(source)
+            known[source.id] = (Date(), list)
+            source.channel = list.contains { !$0.draft && !$0.prerelease } ? .release : .pre
+            let offer = try await Downloader.offer(Pick.release(list, channel: source.channel), source: source)
+            if let first = offer.variants.first, !offer.variants.contains(source.variant) { source.variant = first }
+            let installed = Set(installedKexts().map(\.executable))
+            let inside = try await loader.contents(of: offer, source: source, installed: Array(installed), macOS: MacOS.current)
+            source.kexts = inside.filter(installed.contains)
+            guard !source.kexts.isEmpty else {
+                let list = inside.isEmpty ? L("aucun kext", "no kext") : inside.joined(separator: ", ")
+                throw Problem(L("Rien à mettre à jour dans ton EFI depuis ce dépôt. Il contient : \(list).",
+                                "Nothing in your EFI can be updated from this repository. It has: \(list)."))
+            }
+            // Un kext n'a qu'une source : la dernière choisie.
+            for i in sources.indices { sources[i].kexts.removeAll(where: source.kexts.contains) }
+            sources.removeAll { $0.kexts.isEmpty || $0.id == source.id }
+            sources.insert(source, at: 0)
+            dismissed.subtract(source.kexts)
+            refreshRows()
+            busy = nil
+            await check(only: source.id)
+        } catch { busy = nil; show(error) }
     }
 
     func remove(_ source: Source) {
-        sources.removeAll { $0.repo == source.repo }
-        rows.removeAll { $0.id == source.repo }
+        dismissed.formUnion(source.kexts)
+        sources.removeAll { $0.id == source.id }
+        refreshRows()
     }
 
-    func setPrereleases(_ on: Bool, for source: Source) async {
-        guard busy == nil, let i = sources.firstIndex(where: { $0.repo == source.repo }) else { return }
-        sources[i].prereleases = on
-        set(source.repo) { $0.source.prereleases = on }
-        await check()
+    private func change(_ source: Source, _ edit: (inout Source) -> Void) async {
+        guard busy == nil, let i = sources.firstIndex(where: { $0.id == source.id }) else { return }
+        edit(&sources[i])
+        await check(only: source.id)
+    }
+    func setChannel(_ channel: Channel, for source: Source) async { await change(source) { $0.channel = channel } }
+    func setVariant(_ variant: Variant, for source: Source) async { await change(source) { $0.variant = variant } }
+    func choose(_ file: String, for kext: String, in source: Source) async { await change(source) { $0.choices[kext] = file.isEmpty ? nil : file } }
+
+    func isSkipped(_ bundle: String) -> Bool { skipped.contains(bundle) }
+    func toggleSkip(_ bundle: String, in source: Source) async {
+        guard busy == nil else { return }
+        skipped.formSymmetricDifference([bundle])
+        await check(only: source.id)
     }
 
     // MARK: Démarrage et notifications
@@ -313,13 +425,13 @@ final class Model: ObservableObject {
         do { try await SelfUpdate.install(newVersion) } catch { busy = nil; show(error) }
     }
 
-    private func wasAnnounced(_ row: Row) -> Bool { defaults.string(forKey: "announced " + row.id) == row.latest?.tag }
+    private func wasAnnounced(_ row: Row) -> Bool { defaults.string(forKey: "announced " + row.id) == row.offer?.tag }
 
     private func announce(_ fresh: [Row]) {
-        for row in fresh { defaults.set(row.latest?.tag, forKey: "announced " + row.id) }
+        for row in fresh { defaults.set(row.offer?.tag, forKey: "announced " + row.id) }
         let content = UNMutableNotificationContent()
         content.title = L("Mise à jour de kexts", "Kext updates")
-        content.body = fresh.map { "\($0.source.title) \($0.latest?.tag ?? "")" }.joined(separator: ", ")
+        content.body = fresh.map { "\($0.title) \($0.offer?.tag ?? "")" }.joined(separator: ", ")
         UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { granted, _ in
             guard granted else { return }
             UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil))
@@ -376,7 +488,7 @@ enum SelfUpdate {
     static var version: String { Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0" }
 
     static func available() async -> Release? {
-        guard let release = try? await Downloader.releases(repo).first(where: { !$0.draft && !$0.prerelease }),
+        guard let release = try? await Downloader.releases(Source(repo: repo, kexts: [])).first(where: { !$0.draft && !$0.prerelease }),
               versionIsNewer(String(release.tag_name.drop { $0 == "v" }), than: version) else { return nil }
         return release
     }

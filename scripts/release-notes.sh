@@ -22,5 +22,5 @@ cat <<EOF
 $NOTES
 
 ### Install
-macOS 14 or later, Intel or AMD. Unzip and move **EFIKextForkUpdater** to Applications. The app is not notarized by Apple: run \`xattr -dr com.apple.quarantine /Applications/EFIKextForkUpdater.app\` in Terminal before opening it.
+macOS 13 or later, Intel or AMD. Unzip and move **EFIKextForkUpdater** to Applications. The app is not notarized by Apple: run \`xattr -dr com.apple.quarantine /Applications/EFIKextForkUpdater.app\` in Terminal before opening it.
 EOF

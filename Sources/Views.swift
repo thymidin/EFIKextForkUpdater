@@ -4,6 +4,7 @@ struct MainView: View {
     @ObservedObject var model: Model
     @State private var adding = false
     @State private var confirming: [Row] = []
+    @State private var goingBack = false
     @State private var restoring: Backup?
 
     var body: some View {
@@ -20,8 +21,8 @@ struct MainView: View {
                     Section {
                         VStack(alignment: .leading, spacing: 10) {
                             Text(L("Commence par lire ton EFI", "Start by reading your EFI")).font(.headline)
-                            Text(L("L'appli y trouve tes kexts et les compare à ceux de GitHub. Elle ne modifie rien à cette étape.",
-                                   "The app finds your kexts there and compares them with GitHub. Nothing is changed at this step."))
+                            Text(L("L'appli y trouve tes kexts et les compare aux versions publiées. Elle ne modifie rien à cette étape.",
+                                   "The app finds your kexts there and compares them with the published versions. Nothing is changed at this step."))
                                 .foregroundStyle(.secondary)
                             Button(L("Lire l'EFI…", "Read the EFI…")) { Task { await model.readEFI() } }.buttonStyle(.borderedProminent)
                         }
@@ -29,11 +30,26 @@ struct MainView: View {
                 }
                 ForEach(model.rows) { row in
                     Section {
-                        RowView(row: row, busy: model.busy != nil,
-                                update: { confirming = [row] },
-                                prereleases: { on in Task { await model.setPrereleases(on, for: row.source) } },
-                                remove: { model.remove(row.source) })
+                        RowView(model: model, row: row) { back in goingBack = back; confirming = [row] }
                     }
+                }
+                if !model.orphans.isEmpty {
+                    Section {
+                        ForEach(model.orphans) { orphan in
+                            HStack {
+                                Text(orphan.bundle)
+                                Text(orphan.version).foregroundStyle(.secondary)
+                                Spacer()
+                                Menu(L("Choisir le dépôt", "Choose repository")) {
+                                    ForEach(orphan.repos, id: \.self) { repo in Button(repo) { Task { await model.add(repo) } } }
+                                    if !orphan.repos.isEmpty { Divider() }
+                                    Button(L("Coller un lien…", "Paste a link…")) { adding = true }
+                                }
+                                .fixedSize()
+                            }
+                        }
+                    } header: { Text(L("Kexts sans dépôt", "Kexts without a repository")) }
+                    .disabled(model.busy != nil)
                 }
                 if !model.backups.isEmpty {
                     Section(L("Sauvegardes", "Backups")) {
@@ -50,7 +66,7 @@ struct MainView: View {
                     }
                 }
                 Section(L("Réglages", "Settings")) {
-                    Toggle(L("Ouvrir à la connexion et surveiller GitHub", "Open at login and watch GitHub"),
+                    Toggle(L("Ouvrir à la connexion et surveiller les nouveautés", "Open at login and watch for new versions"),
                            isOn: Binding(get: { model.opensAtLogin }, set: { model.opensAtLogin = $0 }))
                     LabeledContent(L("EFI lue", "EFI read")) {
                         HStack {
@@ -58,7 +74,7 @@ struct MainView: View {
                             Button(L("Relire…", "Read again…")) { Task { await model.readEFI() } }
                         }
                     }
-                    Button(L("Ajouter un dépôt…", "Add a repository…")) { adding = true }
+                    Button(L("Ajouter un dépôt…", "Add a repository…")) { adding = true }.disabled(!model.hasRead)
                     if let new = model.newVersion {
                         Button(L("Installer EFIKextForkUpdater \(new.tag_name)", "Install EFIKextForkUpdater \(new.tag_name)")) {
                             Task { await model.updateSelf() }
@@ -81,11 +97,13 @@ struct MainView: View {
                             isPresented: Binding(get: { !model.choices.isEmpty }, set: { if !$0 { model.choices = [] } })) {
             ForEach(model.choices, id: \.self) { disk in Button(disk) { Task { await model.readEFI(from: disk) } } }
         }
-        .confirmationDialog(L("Remplacer ces kexts dans l'EFI ?", "Replace these kexts in the EFI?"),
+        .confirmationDialog(goingBack ? L("Revenir à une version plus ancienne ?", "Go back to an older version?")
+                                      : L("Remplacer ces kexts dans l'EFI ?", "Replace these kexts in the EFI?"),
                             isPresented: Binding(get: { !confirming.isEmpty }, set: { if !$0 { confirming = [] } })) {
             Button(L("Sauvegarder et installer", "Back up and install")) {
                 let chosen = confirming
-                Task { await model.install(chosen) }
+                let back = goingBack
+                Task { await model.install(chosen, goBack: back) }
             }
         } message: { Text(confirmation) }
         .confirmationDialog(L("Remettre ces anciens kexts ?", "Put these older kexts back?"),
@@ -95,8 +113,13 @@ struct MainView: View {
     }
 
     private var confirmation: String {
-        var lines = confirming.map { row in
-            "\(row.latest?.tag ?? "") : " + row.kexts.filter { $0.status == .update }.map(\.bundle).joined(separator: ", ")
+        var lines = confirming.flatMap { row in
+            row.kexts.filter { $0.status == .update || goingBack && $0.status == .newer }.map { kext in
+                kext.version == kext.published
+                    ? L("\(kext.bundle) : \(kext.version), même numéro mais fichier différent (\(row.offer?.tag ?? ""))",
+                        "\(kext.bundle): \(kext.version), same number but a different file (\(row.offer?.tag ?? ""))")
+                    : "\(kext.bundle) : \(kext.version) → \(kext.published)"
+            }
         }
         lines += confirming.compactMap(\.warning)
         lines.append(L("config.plist et tes boot-args ne changent pas. Garde une clé USB de secours.",
@@ -114,56 +137,76 @@ struct MainView: View {
             }
             Spacer()
             Button(L("Vérifier", "Check now")) { Task { await model.check() } }.disabled(model.busy != nil)
-            Button(L("Tout mettre à jour…", "Update all…")) { confirming = model.updates }
+            Button(L("Tout mettre à jour…", "Update all…")) { goingBack = false; confirming = model.updates }
                 .buttonStyle(.borderedProminent).disabled(model.busy != nil || model.updates.isEmpty)
         }
     }
 }
 
 struct RowView: View {
+    @ObservedObject var model: Model
     let row: Row
-    let busy: Bool
-    let update: () -> Void
-    let prereleases: (Bool) -> Void
-    let remove: () -> Void
+    /// Faux : mettre à jour. Vrai : revenir à la version publiée, plus ancienne.
+    let install: (Bool) -> Void
     @State private var showsNotes = false
 
+    private var variants: [Variant] { Set((row.offer?.variants ?? []) + [row.source.variant]).sorted() }
+
     var body: some View {
-        HStack(alignment: .top) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(row.source.title).font(.headline)
-                Text(row.source.repo + (row.latest.map { " · \($0.tag) · \($0.date)" } ?? "")).font(.caption).foregroundStyle(.secondary)
-            }
-            Spacer()
-            badge
-            if row.status == .update { Button(L("Mettre à jour…", "Update…"), action: update).disabled(busy) }
-            Menu {
-                Toggle(L("Préversions", "Pre-releases"), isOn: Binding(get: { row.source.prereleases }, set: { prereleases($0) }))
-                if let url = row.latest.flatMap({ URL(string: $0.url) }) { Link(L("Voir sur GitHub", "View on GitHub"), destination: url) }
-                Divider()
-                Button(L("Ne plus suivre", "Stop following"), role: .destructive, action: remove)
-            } label: { Image(systemName: "ellipsis.circle") }
-                .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().disabled(busy)
-        }
-        if case .failed(let text) = row.status { Text(text).font(.callout).foregroundStyle(.red).textSelection(.enabled) }
-        if let warning = row.warning, row.status == .update {
-            Label(warning, systemImage: "exclamationmark.triangle.fill").font(.callout).foregroundStyle(.orange)
-        }
-        ForEach(row.kexts) { kext in
-            HStack {
-                Text(kext.bundle)
-                Text(kext.version).foregroundStyle(.secondary)
-                Spacer()
-                switch kext.status {
-                case .update: Text(L("à mettre à jour", "update available")).foregroundStyle(.blue)
-                case .newer: Text(L("plus récent que GitHub", "newer than GitHub")).foregroundStyle(.secondary)
-                case .failed: Image(systemName: "xmark.circle").foregroundStyle(.red)
-                default: Image(systemName: "checkmark").foregroundStyle(.green)
+        Group {
+            HStack(alignment: .top) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(row.title).font(.headline)
+                    Text(row.source.name + (row.offer.map { " · \($0.tag) · \($0.date)" } ?? "")).font(.caption).foregroundStyle(.secondary)
                 }
+                Spacer()
+                badge
+                if row.status == .update { Button(L("Mettre à jour…", "Update…")) { install(false) } }
+                if row.status == .newer { Button(L("Revenir…", "Go back…")) { install(true) } }
+                Menu {
+                    if let url = row.offer.flatMap({ URL(string: $0.url) }) { Link(L("Voir en ligne", "View online"), destination: url) }
+                    if !row.source.choices.isEmpty, let kext = row.source.choices.keys.sorted().first {
+                        Button(L("Oublier le fichier choisi", "Forget the chosen file")) { Task { await model.choose("", for: kext, in: row.source) } }
+                    }
+                    Button(L("Ne plus suivre", "Stop following"), role: .destructive) { model.remove(row.source) }
+                } label: { Image(systemName: "ellipsis.circle") }
+                    .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
             }
-            .font(.callout)
+            HStack {
+                Picker(L("Canal", "Channel"), selection: Binding(get: { row.source.channel }, set: { c in Task { await model.setChannel(c, for: row.source) } })) {
+                    ForEach(row.source.channels, id: \.self) { Text($0.label).tag($0) }
+                }
+                .fixedSize()
+                if variants.count > 1 {
+                    Picker(L("Variante", "Variant"), selection: Binding(get: { row.source.variant }, set: { v in Task { await model.setVariant(v, for: row.source) } })) {
+                        ForEach(variants, id: \.self) { Text($0.label).tag($0) }
+                    }
+                    .fixedSize()
+                }
+                Spacer()
+            }
+            if case .failed(let text) = row.status { Text(text).font(.callout).foregroundStyle(.red).textSelection(.enabled) }
+            if let warning = row.warning, row.status == .update {
+                Label(warning, systemImage: "exclamationmark.triangle.fill").font(.callout).foregroundStyle(.orange)
+            }
+            ForEach(row.kexts) { kext in
+                HStack {
+                    Text(kext.bundle)
+                    Text(kext.version).foregroundStyle(.secondary)
+                    Spacer()
+                    state(of: kext)
+                    Menu {
+                        Button(model.isSkipped(kext.bundle) ? L("Mettre à jour de nouveau", "Update again") : L("Ne pas mettre à jour", "Don't update")) {
+                            Task { await model.toggleSkip(kext.bundle, in: row.source) }
+                        }
+                    } label: { Image(systemName: "ellipsis") }
+                        .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+                }
+                .font(.callout)
+            }
         }
-        if let latest = row.latest, !latest.notes.isEmpty {
+        .disabled(model.busy != nil)
+        if let offer = row.offer, !offer.notes.isEmpty {
             DisclosureGroup(L("Notes et boot-args", "Notes and boot-args"), isExpanded: $showsNotes) {
                 ForEach(row.bootArgs) { arg in
                     HStack {
@@ -178,10 +221,25 @@ struct RowView: View {
                     .font(.caption)
                 }
                 ScrollView {
-                    Text(latest.notes).font(.caption).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
+                    Text(offer.notes).font(.caption).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .frame(maxHeight: 220)
             }
+        }
+    }
+
+    @ViewBuilder private func state(of kext: Installed) -> some View {
+        switch kext.status {
+        case .update: Text(kext.version == kext.published ? L("autre version", "different build") : "→ " + kext.published).foregroundStyle(.blue)
+        case .newer: Text(L("plus récent que \(kext.published)", "newer than \(kext.published)")).foregroundStyle(.secondary)
+        case .skipped: Text(L("non mis à jour", "not updated")).foregroundStyle(.secondary)
+        case .failed: Image(systemName: "xmark.circle").foregroundStyle(.red)
+        case .choose(let files):
+            Menu(L("Choisir le fichier", "Choose the file")) {
+                ForEach(files, id: \.self) { file in Button(file) { Task { await model.choose(file, for: kext.executable, in: row.source) } } }
+            }
+            .fixedSize()
+        default: Image(systemName: "checkmark").foregroundStyle(.green)
         }
     }
 
@@ -191,8 +249,9 @@ struct RowView: View {
         case .upToDate: Text(L("À jour", "Up to date")).foregroundStyle(.green)
         case .newer: Text(L("Plus récent", "Newer")).foregroundStyle(.secondary)
         case .absent: Text(L("Absent de l'EFI", "Not in the EFI")).foregroundStyle(.secondary)
+        case .skipped: Text(L("Non mis à jour", "Not updated")).foregroundStyle(.secondary)
         case .failed: Text(L("Erreur", "Error")).foregroundStyle(.red)
-        case .unknown, .update: EmptyView()
+        case .unknown, .update, .choose: EmptyView()
         }
     }
 }
@@ -200,27 +259,28 @@ struct RowView: View {
 struct AddView: View {
     @ObservedObject var model: Model
     @Environment(\.dismiss) private var dismiss
-    @State private var repo = ""
-    @State private var kexts = ""
-    @State private var prereleases = false
+    @State private var link = ""
 
     var body: some View {
-        Form {
-            TextField(L("Dépôt GitHub", "GitHub repository"), text: $repo, prompt: Text(verbatim: "acidanthera/Lilu"))
-            TextField(L("Kexts, séparés par une virgule", "Kexts, separated by commas"), text: $kexts, prompt: Text(verbatim: "Lilu"))
-            Toggle(L("Préversions", "Pre-releases"), isOn: $prereleases)
+        VStack(alignment: .leading, spacing: 12) {
+            Text(L("Ajouter un dépôt", "Add a repository")).font(.headline)
+            TextField(L("Lien du dépôt", "Repository link"), text: $link, prompt: Text(verbatim: "https://github.com/laobamac/SimpleHDA"))
+                .textFieldStyle(.roundedBorder).onSubmit(add)
+            Text(L("L'appli ouvre ses zips et reconnaît les kexts de ton EFI. GitHub, Forgejo et Gitea.",
+                   "The app opens its zips and recognizes the kexts in your EFI. GitHub, Forgejo and Gitea.")).font(.caption).foregroundStyle(.secondary)
             HStack {
                 Spacer()
                 Button(L("Annuler", "Cancel"), role: .cancel) { dismiss() }
-                Button(L("Ajouter", "Add")) {
-                    let names = kexts.split(separator: ",")
-                        .map { $0.trimmingCharacters(in: .whitespaces).replacingOccurrences(of: ".kext", with: "") }.filter { !$0.isEmpty }
-                    dismiss()
-                    Task { await model.add(repo: repo, kexts: names, prereleases: prereleases) }
-                }
-                .buttonStyle(.borderedProminent).disabled(repo.isEmpty || kexts.isEmpty)
+                Button(L("Ajouter", "Add"), action: add).buttonStyle(.borderedProminent).disabled(link.isEmpty)
             }
         }
-        .formStyle(.grouped).frame(width: 460)
+        .padding(20).frame(width: 460)
+    }
+
+    private func add() {
+        guard !link.isEmpty else { return }
+        let text = link
+        dismiss()
+        Task { await model.add(text) }
     }
 }
