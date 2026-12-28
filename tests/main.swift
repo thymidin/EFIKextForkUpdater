@@ -127,6 +127,8 @@ let liluSource = await loader.detectUsual(efi("Lilu.kext"), product: "Lilu", bui
 check(liluSource.channel == .build && liluSource.variant == .release, "Lilu : Latest build proposé d'office")
 check(newRed.likeness(to: newRed) == 1 && newRed.likeness(to: efi("NootedRed.kext")) > newRed.likeness(to: newRyzen), "ressemblance \(newRed.likeness(to: efi("NootedRed.kext")))")
 
+check(Pick.label("v1.0.0-pre-release.4", version: "1.0.0") == "pre-release.4" && Pick.label("v1.98.0", version: "3.52.1") == "v1.98.0"
+      && Pick.label("1.7.3", version: "1.7.3") == "1.7.3" && Pick.label("v1.0.0.5", version: "1.0.0") == "v1.0.0.5", "noms de build")
 let atom = "<feed><entry><id>x</id><updated>2026-01-02</updated><link rel=\"alternate\" href=\"https://github.com/a/b/releases/tag/v1%2B2\"/><content type=\"html\">&lt;h3&gt;New&lt;/h3&gt;\n&lt;ul&gt;\n&lt;li&gt;&lt;code&gt;-arg&lt;/code&gt; a &amp;amp; b&lt;/li&gt;\n&lt;/ul&gt;</content></entry></feed>"
 check(Web.parse(atom).first?.tag == "v1+2" && Web.text(Web.parse(atom)[0].html) == "# New\n\n- `-arg` a & b", "flux Atom \(Web.text(Web.parse(atom)[0].html).debugDescription)")
 
@@ -150,6 +152,9 @@ if let token = ProcessInfo.processInfo.environment["GITHUB_TOKEN"] {
         }
         report.append(source.map { "\(old.bundle) -> \($0.name) \($0.channel) \($0.variant) \($0.reason ?? "")" } ?? "\(old.bundle) -> RIEN")
     }
+    let reds = try await Downloader.releases(red)
+    let mine = await loader.origin(of: efi("NootedRed.kext"), red, in: reds, macOS: 26)
+    report.append("builds NootedRed \(Pick.list(reds, channel: .pre).map { Pick.label($0.tag_name, version: "1.0.0") }), EFI publique : \(mine ?? "non reconnu")")
     // Le site doit donner la même chose que l'API, pour les jours où elle refuse.
     for repo in ["retropineaple/ForbiddenItlwm", "steve12311/NootedRed", "acidanthera/Lilu", "laobamac/SimpleHDA", "DrogaBox/ryzenstatus-utils"] {
         let api = try await Downloader.releases(Source(repo: repo, kexts: []))

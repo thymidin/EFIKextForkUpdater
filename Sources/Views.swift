@@ -126,10 +126,7 @@ struct MainView: View {
     private var confirmation: String {
         var lines = confirming.flatMap { row in
             row.kexts.filter { $0.status == .update || goingBack && $0.status == .newer }.map { kext in
-                kext.version == kext.published
-                    ? L("\(kext.bundle) : \(kext.version), même numéro mais fichier différent (\(row.offer?.tag ?? ""))",
-                        "\(kext.bundle): \(kext.version), same number but a different file (\(row.offer?.tag ?? ""))")
-                    : "\(kext.bundle) : \(kext.version) → \(kext.published)"
+                "\(kext.bundle) : \(kext.change)"
             }
         }
         lines += confirming.compactMap(\.warning)
@@ -151,6 +148,15 @@ struct MainView: View {
             Button(L("Tout mettre à jour…", "Update all…")) { goingBack = false; confirming = model.updates }
                 .buttonStyle(.borderedProminent).disabled(model.busy != nil || model.updates.isEmpty)
         }
+    }
+}
+
+extension Installed {
+    /// « 1.0.2 → 1.0.3 », ou « pre-release.2 → pre-release.4 » quand le numéro ne change pas.
+    var change: String {
+        guard version == published else { return "\(version) → \(published)" }
+        let new = Pick.label(publishedBuild ?? published, version: version)
+        return (build.map { Pick.label($0, version: version) } ?? L("build non reconnu", "unknown build")) + " → " + new
     }
 }
 
@@ -212,6 +218,22 @@ struct RowView: View {
                 Spacer(minLength: 0)
             }
             .font(.callout)
+            if row.versions.count > 1 {
+                HStack(spacing: 6) {
+                    Text("Version").foregroundStyle(.secondary)
+                    Picker("Version", selection: Binding(get: { row.source.pinned }, set: { v in Task { await model.setVersion(v, for: row.source) } })) {
+                        Text(L("La plus récente", "Newest")).tag(String?.none)
+                        Divider()
+                        ForEach(row.versions, id: \.tag) { version in
+                            Text(version.tag + " · " + version.date + (row.kexts.contains { $0.build == version.tag } ? L(" · installée", " · installed") : ""))
+                                .tag(String?.some(version.tag))
+                        }
+                    }
+                    .labelsHidden().pickerStyle(.menu).fixedSize()
+                    Spacer(minLength: 0)
+                }
+                .font(.callout)
+            }
             if case .failed(let text) = row.status { Text(text).font(.callout).foregroundStyle(.red).textSelection(.enabled) }
             if let warning = row.warning, row.status == .update {
                 Label(warning, systemImage: "exclamationmark.triangle.fill").font(.callout).foregroundStyle(.orange)
@@ -261,12 +283,11 @@ struct RowView: View {
     @ViewBuilder private func state(of kext: Installed) -> some View {
         switch kext.status {
         case .update:
-            if kext.version == kext.published {
-                Text(L("autre fichier, même numéro", "other file, same number")).foregroundStyle(.secondary)
-                    .help(L("Le fichier publié diffère du tien : nouveau build de l'auteur, ou kext que tu as modifié.",
-                            "The published file is not the same as yours: a new build, or a kext you changed."))
-            } else { Text("→ " + kext.published).foregroundStyle(.secondary) }
-        case .newer: Text(L("plus récent que \(kext.published)", "newer than \(kext.published)")).foregroundStyle(.secondary)
+            Text(kext.change).foregroundStyle(.secondary)
+                .help(kext.version == kext.published && kext.build == nil
+                    ? L("Ton fichier ne correspond à aucune release récente : build plus ancien, ou kext que tu as modifié.",
+                        "Your file matches no recent release: an older build, or a kext you changed.") : "")
+        case .newer: Text(kext.change).foregroundStyle(.secondary)
         case .skipped: Text(L("non mis à jour", "not updated")).foregroundStyle(.secondary)
         case .failed: Image(systemName: "xmark.circle").foregroundStyle(.red)
         case .choose(let files):
@@ -274,7 +295,9 @@ struct RowView: View {
                 ForEach(files, id: \.self) { file in Button(file) { Task { await model.choose(file, for: kext.executable, in: row.source) } } }
             }
             .fixedSize()
-        default: Image(systemName: "checkmark").foregroundStyle(.green)
+        default:
+            if let build = kext.build { Text(Pick.label(build, version: kext.version)).foregroundStyle(.secondary) }
+            Image(systemName: "checkmark").foregroundStyle(.green)
         }
     }
 

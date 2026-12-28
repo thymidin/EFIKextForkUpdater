@@ -56,6 +56,8 @@ struct Source: Codable, Identifiable, Equatable {
     var kexts: [String]
     var channel: Channel = .release
     var variant: Variant = .release
+    /// Release choisie à la main ; rien pour suivre la plus récente.
+    var pinned: String?
     /// Fichiers choisis à la main quand plusieurs conviennent.
     var choices: [String: String] = [:]
     /// Faux tant que l'utilisateur n'a pas confirmé un dépôt détecté par l'appli.
@@ -258,6 +260,19 @@ enum Pick {
         if let found = usable.first(where: { channel != .release || !$0.prerelease }) { return found }
         throw Problem(usable.isEmpty ? L("Ce dépôt n'a publié aucune release.", "This repository has not published any release.")
                                      : L("Ce dépôt n'a que des pre-releases : choisis ce canal.", "This repository only has pre-releases: choose that channel."))
+    }
+
+    /// Les releases d'un canal, de la plus récente à la plus ancienne.
+    static func list(_ list: [Release], channel: Channel) -> [Release] { list.filter { !$0.draft && (channel != .release || !$0.prerelease) } }
+
+    /// Le nom d'un build quand le numéro ne change pas : v1.0.0-pre-release.4 devient pre-release.4.
+    static func label(_ tag: String, version: String) -> String {
+        let bare = String(tag.drop { $0 == "v" || $0 == "V" })
+        guard bare.hasPrefix(version) else { return tag }
+        let rest = bare.dropFirst(version.count)
+        if rest.first?.isNumber ?? false || rest.first == "." && (rest.dropFirst().first?.isNumber ?? false) { return tag }
+        let name = rest.drop { !$0.isLetter && !$0.isNumber }
+        return name.isEmpty ? bare : String(name)
     }
 
     /// Un nom de fichier sans ses numéros, pour retrouver le même choix dans la release suivante.
@@ -519,6 +534,9 @@ struct Downloader {
     /// Les zips de la release, ou à défaut ceux rangés dans le dépôt à cette étiquette.
     static func offer(_ release: Release, source: Source) async throws -> Offer {
         var assets = release.assets.filter { Pick.isKextZip($0.name) }
+        if assets.isEmpty, source.host == nil, Known.files[source.id] == nil {
+            assets = ((try? await Web.assets(source.repo, tag: release.tag_name)) ?? []).filter { Pick.isKextZip($0.name) }
+        }
         if assets.isEmpty {
             if let paths = Known.files[source.id] {
                 assets = paths.map { Asset(name: ($0 as NSString).lastPathComponent, browser_download_url: source.raw($0, tag: release.tag_name), digest: nil) }
@@ -628,18 +646,23 @@ enum Web {
             let early = entry.tag.range(of: "alpha|beta|rc|pre", options: [.regularExpression, .caseInsensitive]) != nil
             let prerelease = i != stable && (stable == nil || i < stable! || early)
             var assets: [Asset] = []
-            if i == 0 || i == stable {
-                let tag = entry.tag.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? entry.tag
-                let html = String(decoding: try await Downloader.get(page + "/expanded_assets/" + tag), as: UTF8.self)
-                for path in all("href=\"(/[^\"]+/releases/download/[^\"]+)\"", in: html) where !assets.contains(where: { $0.browser_download_url.hasSuffix(path) }) {
-                    let name = (path as NSString).lastPathComponent
-                    assets.append(Asset(name: name.removingPercentEncoding ?? name, browser_download_url: "https://github.com" + path, digest: nil))
-                }
-            }
+            if i == 0 || i == stable { assets = try await Web.assets(repo, tag: entry.tag) }
             list.append(Release(tag_name: entry.tag, prerelease: prerelease, draft: false, body: text(entry.html),
                                 html_url: page + "/tag/" + entry.tag, published_at: entry.updated, assets: assets))
         }
         return list
+    }
+
+    /// Les fichiers d'une release.
+    static func assets(_ repo: String, tag: String) async throws -> [Asset] {
+        let tag = tag.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? tag
+        let html = String(decoding: try await Downloader.get("https://github.com/\(repo)/releases/expanded_assets/\(tag)"), as: UTF8.self)
+        var assets: [Asset] = []
+        for path in all("href=\"(/[^\"]+/releases/download/[^\"]+)\"", in: html) where !assets.contains(where: { $0.browser_download_url.hasSuffix(path) }) {
+            let name = (path as NSString).lastPathComponent
+            assets.append(Asset(name: name.removingPercentEncoding ?? name, browser_download_url: "https://github.com" + path, digest: nil))
+        }
+        return assets
     }
 
     static func text(_ html: String) -> String {
@@ -685,6 +708,15 @@ extension Downloader {
             var trial = source
             trial.variant = variant
             if let new = try? await kext(old.executable, of: trial, in: offer, macOS: macOS), (try? compare(installed: old, published: new)) == .same { return variant }
+        }
+        return nil
+    }
+
+    /// La release d'où vient exactement ce kext, cherchée de la plus récente à la plus ancienne.
+    func origin(of old: Kext, _ source: Source, in list: [Release], macOS: Int) async -> String? {
+        for release in list.filter({ !$0.draft }).prefix(12) {
+            guard let offer = try? await Downloader.offer(release, source: source) else { continue }
+            if await match(old, source, offer, macOS: macOS) != nil { return release.tag_name }
         }
         return nil
     }
@@ -761,11 +793,12 @@ enum Changelog {
     }
 
     /// Les notes des releases publiées depuis la version installée.
-    static func notes(_ list: [Release], from release: Release, after installed: String) -> String {
+    static func notes(_ list: [Release], from release: Release, after installed: String, build: String? = nil) -> String {
         let rest = list.drop { $0.tag_name != release.tag_name }.filter { !$0.draft && (release.prerelease || !$0.prerelease) }
         var parts: [String] = []
-        for (i, item) in rest.prefix(5).enumerated() {
-            if i > 0, !versionIsNewer(String(item.tag_name.drop { !$0.isNumber }), than: installed) { break }
+        for (i, item) in rest.prefix(8).enumerated() {
+            if i > 0, let build { if item.tag_name == build { break } }
+            else if i > 0, !versionIsNewer(String(item.tag_name.drop { !$0.isNumber }), than: installed) { break }
             let body = (item.body ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
             if !body.isEmpty { parts.append(rest.count > 1 && !body.hasPrefix("# ") ? "# \(item.tag_name)\n\(body)" : body) }
         }

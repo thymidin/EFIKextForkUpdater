@@ -11,6 +11,9 @@ struct Installed: Equatable, Identifiable {
     var executable: String
     var version: String
     var published = ""
+    /// Les releases d'où viennent le kext installé et le kext proposé.
+    var build: String?
+    var publishedBuild: String?
     var status: Status
     var id: String { bundle }
 }
@@ -22,6 +25,8 @@ struct Row: Identifiable {
     var kexts: [Installed] = []
     var bootArgs: [BootArg] = []
     var warning: String?
+    /// Les versions du canal, de la plus récente à la plus ancienne.
+    var versions: [(tag: String, date: String)] = []
     var changelog = ""
     var id: String { source.id }
     var confirmed: Bool { source.confirmed != false }
@@ -198,7 +203,9 @@ final class Model: ObservableObject {
             }
             return entry.offer
         }
-        return try await Downloader.offer(Pick.release(releases(source), channel: source.channel), source: source)
+        let list = try await releases(source)
+        let release = try list.first { $0.tag_name == source.pinned } ?? Pick.release(list, channel: source.channel)
+        return try await Downloader.offer(release, source: source)
     }
 
     private func releases(_ source: Source) async throws -> [Release] {
@@ -208,11 +215,24 @@ final class Model: ObservableObject {
         return list
     }
 
+    /// La release du kext installé. Chaque fichier n'est cherché qu'une fois.
+    private func build(of old: Kext, _ source: Source, macOS: Int) async -> String? {
+        guard let print = try? old.fingerprint().joined(separator: " "), let list = try? await releases(source) else { return nil }
+        let key = source.id + " " + print
+        var found = defaults.dictionary(forKey: "builds") as? [String: String] ?? [:]
+        if let tag = found[key] { return tag.isEmpty ? nil : tag }
+        busy = L("Recherche de ton build de \(old.executable)…", "Looking for your build of \(old.executable)…")
+        let tag = await loader.origin(of: old, source, in: list, macOS: macOS)
+        found[key] = tag ?? ""
+        defaults.set(found, forKey: "builds")
+        return tag
+    }
+
     /// Ce qui a changé depuis la version installée.
-    private func changelog(_ source: Source, _ offer: Offer, installed: String) async -> String {
+    private func changelog(_ source: Source, _ offer: Offer, installed: String, build: String?) async -> String {
         var notes = ""
         if source.channel != .build, let list = try? await releases(source), let release = list.first(where: { $0.tag_name == offer.tag }) {
-            notes = Changelog.notes(list, from: release, after: installed)
+            notes = Changelog.notes(list, from: release, after: installed, build: build)
         }
         if notes.isEmpty {
             // Pour un build de Dortania, l'adresse de la version se termine par son commit.
@@ -227,6 +247,9 @@ final class Model: ObservableObject {
         do {
             let offer = try await offer(for: source)
             row.offer = offer
+            if source.channel != .build, let list = try? await releases(source) {
+                row.versions = Pick.list(list, channel: source.channel).map { ($0.tag_name, String(($0.published_at ?? "").prefix(10))) }
+            }
             guard let config else { return row }
             row.warning = companionWarning(source, tag: offer.tag)
             for old in kexts where source.kexts.contains(old.executable) {
@@ -238,13 +261,21 @@ final class Model: ObservableObject {
                         let verdict = try await Task.detached { try compare(installed: old, published: new) }.value
                         item.published = new.version
                         item.status = verdict == .same ? .upToDate : verdict == .newer ? .newer : .update
+                        item.publishedBuild = offer.tag
+                        if verdict == .same { item.build = offer.tag }
+                        else if source.channel != .build, old.version == new.version || source.pinned != nil {
+                            // Même numéro : c'est l'ordre de publication qui dit lequel est le plus récent.
+                            item.build = await build(of: old, source, macOS: macOS)
+                            if let list = try? await releases(source).map(\.tag_name), let mine = item.build.flatMap(list.firstIndex),
+                               let theirs = list.firstIndex(of: offer.tag) { item.status = theirs > mine ? .newer : .update }
+                        }
                     } catch let error as Ambiguous { item.status = .choose(error.files) }
                     catch { item.status = .failed(error.localizedDescription) }
                 }
                 row.kexts.append(item)
             }
             row.status = summary(row.kexts.map(\.status))
-            row.changelog = await changelog(source, offer, installed: row.kexts.first?.version ?? "0")
+            row.changelog = await changelog(source, offer, installed: row.kexts.first?.version ?? "0", build: row.kexts.first?.build)
             row.bootArgs = Notes.bootArgs(in: row.changelog, active: config.bootArgs)
         } catch {
             row.status = .failed(error.localizedDescription)
@@ -443,7 +474,8 @@ final class Model: ObservableObject {
         edit(&sources[i])
         await check(only: source.id)
     }
-    func setChannel(_ channel: Channel, for source: Source) async { await change(source) { $0.channel = channel; $0.reason = nil } }
+    func setChannel(_ channel: Channel, for source: Source) async { await change(source) { $0.channel = channel; $0.reason = nil; $0.pinned = nil } }
+    func setVersion(_ tag: String?, for source: Source) async { await change(source) { $0.pinned = tag } }
     func setVariant(_ variant: Variant, for source: Source) async { await change(source) { $0.variant = variant } }
     func choose(_ file: String, for kext: String, in source: Source) async { await change(source) { $0.choices[kext] = file.isEmpty ? nil : file } }
 
