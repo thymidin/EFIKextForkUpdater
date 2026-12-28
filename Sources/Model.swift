@@ -167,7 +167,7 @@ final class Model: ObservableObject {
         guard only == nil else { return }
         lastCheck = Date()
         defaults.set(lastCheck, forKey: "lastCheck")
-        newVersion = await SelfUpdate.available()
+        newVersion = await SelfUpdate.available(loader)
         let fresh = updates.filter { !wasAnnounced($0) }
         if notify, !fresh.isEmpty { announce(fresh) }
     }
@@ -203,7 +203,7 @@ final class Model: ObservableObject {
 
     private func releases(_ source: Source) async throws -> [Release] {
         if let kept = known[source.id], -kept.date.timeIntervalSinceNow < 600 { return kept.value }
-        let list = try await Downloader.releases(source)
+        let list = try await loader.releases(source)
         known[source.id] = (Date(), list)
         return list
     }
@@ -402,7 +402,7 @@ final class Model: ObservableObject {
         busy = L("Lecture de \(source.name)…", "Reading \(source.name)…")
         do {
             if source.host == nil { source.product = Dortania.usual.first { $0.value.lowercased() == source.repo.lowercased() }?.key }
-            let list = try await Downloader.releases(source)
+            let list = try await loader.releases(source)
             known[source.id] = (Date(), list)
             source.channel = list.contains { !$0.draft && !$0.prerelease } ? .release : .pre
             let offer = try await Downloader.offer(Pick.release(list, channel: source.channel), source: source)
@@ -532,8 +532,8 @@ enum SelfUpdate {
     static let repo = "thymidin/EFIKextForkUpdater"
     static var version: String { Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0" }
 
-    static func available() async -> Release? {
-        guard let release = try? await Downloader.releases(Source(repo: repo, kexts: [])).first(where: { !$0.draft && !$0.prerelease }),
+    static func available(_ loader: Downloader) async -> Release? {
+        guard let release = try? await loader.releases(Source(repo: repo, kexts: [])).first(where: { !$0.draft && !$0.prerelease }),
               versionIsNewer(String(release.tag_name.drop { $0 == "v" }), than: version) else { return nil }
         return release
     }

@@ -127,6 +127,9 @@ let liluSource = await loader.detectUsual(efi("Lilu.kext"), product: "Lilu", bui
 check(liluSource.channel == .build && liluSource.variant == .release, "Lilu : Latest build proposé d'office")
 check(newRed.likeness(to: newRed) == 1 && newRed.likeness(to: efi("NootedRed.kext")) > newRed.likeness(to: newRyzen), "ressemblance \(newRed.likeness(to: efi("NootedRed.kext")))")
 
+let atom = "<feed><entry><id>x</id><updated>2026-01-02</updated><link rel=\"alternate\" href=\"https://github.com/a/b/releases/tag/v1%2B2\"/><content type=\"html\">&lt;h3&gt;New&lt;/h3&gt;\n&lt;ul&gt;\n&lt;li&gt;&lt;code&gt;-arg&lt;/code&gt; a &amp;amp; b&lt;/li&gt;\n&lt;/ul&gt;</content></entry></feed>"
+check(Web.parse(atom).first?.tag == "v1+2" && Web.text(Web.parse(atom)[0].html) == "# New\n\n- `-arg` a & b", "flux Atom \(Web.text(Web.parse(atom)[0].html).debugDescription)")
+
 // Avec l'API GitHub, sur Actions : détection de tout l'EFI, comme dans l'appli.
 if let token = ProcessInfo.processInfo.environment["GITHUB_TOKEN"] {
     Downloader.token = token
@@ -147,6 +150,23 @@ if let token = ProcessInfo.processInfo.environment["GITHUB_TOKEN"] {
         }
         report.append(source.map { "\(old.bundle) -> \($0.name) \($0.channel) \($0.variant) \($0.reason ?? "")" } ?? "\(old.bundle) -> RIEN")
     }
+    // Le site doit donner la même chose que l'API, pour les jours où elle refuse.
+    for repo in ["retropineaple/ForbiddenItlwm", "steve12311/NootedRed", "acidanthera/Lilu", "laobamac/SimpleHDA", "DrogaBox/ryzenstatus-utils"] {
+        let api = try await Downloader.releases(Source(repo: repo, kexts: []))
+        let web = try await Web.releases(repo, feed: Web.feed(repo))
+        for channel in [Channel.release, .pre] {
+            let a = try? Pick.release(api, channel: channel), w = try? Pick.release(web, channel: channel)
+            check(a?.tag_name == w?.tag_name && a?.assets.map(\.name).sorted() == w?.assets.map(\.name).sorted(), "site = API : \(repo) \(channel) \(a?.tag_name ?? "-") \(w?.tag_name ?? "-")")
+            if a?.tag_name != w?.tag_name || a?.assets.count != w?.assets.count { report.append("SITE \(repo) \(channel) \(a?.tag_name ?? "-") \(w?.tag_name ?? "-") \(a?.assets.count ?? -1) \(w?.assets.count ?? -1)") }
+        }
+    }
+    // Deuxième demande : servie sans l'API, même avec un jeton refusé.
+    let kept = try await loader.releases(wifi)
+    Downloader.token = "refus"
+    let again = try await loader.releases(wifi), fresh = Source(repo: "acidanthera/NVMeFix", kexts: [])
+    let refused = (try? await loader.releases(fresh))?.first?.assets.count ?? 0
+    check(kept == again, "liste gardée"); check(refused > 0, "API refusée : le site prend le relais")
+    report.append("gardée \(kept == again), relais \(refused) fichiers")
     print("::notice::" + report.joined(separator: "%0A"))
 }
 exit(failures == 0 ? 0 : 1)

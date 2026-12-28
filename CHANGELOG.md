@@ -15,3 +15,4 @@ All notable changes to EFIKextForkUpdater. Each release's notes on GitHub are ta
 - Replaces kexts in one click, after a backup, and can put the older ones back. Any kext can be left out of updates.
 - Never changes config.plist. Shows which boot-args the release notes mention, and whether you have them.
 - Checks Lilu's version, OpenCore Vault and the kext's layout before installing.
+- Works within GitHub's hourly limit: asks the API only when a repository has published something, and reads the website when the API refuses.

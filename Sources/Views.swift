@@ -260,7 +260,12 @@ struct RowView: View {
 
     @ViewBuilder private func state(of kext: Installed) -> some View {
         switch kext.status {
-        case .update: Text(kext.version == kext.published ? L("autre version", "different build") : "→ " + kext.published).foregroundStyle(.blue)
+        case .update:
+            if kext.version == kext.published {
+                Text(L("autre fichier, même numéro", "other file, same number")).foregroundStyle(.secondary)
+                    .help(L("Le fichier publié diffère du tien : nouveau build de l'auteur, ou kext que tu as modifié.",
+                            "The published file is not the same as yours: a new build, or a kext you changed."))
+            } else { Text("→ " + kext.published).foregroundStyle(.secondary) }
         case .newer: Text(L("plus récent que \(kext.published)", "newer than \(kext.published)")).foregroundStyle(.secondary)
         case .skipped: Text(L("non mis à jour", "not updated")).foregroundStyle(.secondary)
         case .failed: Image(systemName: "xmark.circle").foregroundStyle(.red)

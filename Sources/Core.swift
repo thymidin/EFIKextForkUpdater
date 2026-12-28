@@ -134,6 +134,9 @@ enum Known {
         "RealtekCardReader": "0xFireWolf/RealtekCardReader", "RealtekCardReaderFriend": "0xFireWolf/RealtekCardReaderFriend",
         "AsusSMC": "hieplpvip/AsusSMC", "YogaSMC": "zhen-zen/YogaSMC", "AlpsHID": "blankmac/AlpsHID", "Innie": "cdf/Innie",
     ]
+    /// Zips rangés dans le dépôt plutôt que dans les releases : évite de demander toute la liste des fichiers.
+    static let files = ["drogabox/ryzenstatus-utils": ["ReleaseAssets/AMDRyzenCPUPowerManagement-Kexts.zip", "ReleaseAssets/AMDCCDScheduler-Kext.zip",
+                                                       "ReleaseAssets/GPU-Package.zip"]]
     /// Applis à mettre à jour avant leurs kexts.
     static let companions = ["drogabox/ryzenstatus-utils": "/Applications/RyzenStatus.app"]
 }
@@ -462,7 +465,9 @@ struct Downloader {
     /// Pour les essais automatiques seulement.
     nonisolated(unsafe) static var token: String?
 
-    static func get(_ address: String) async throws -> Data {
+    static func get(_ address: String) async throws -> Data { try await fetch(address).data }
+
+    static func fetch(_ address: String) async throws -> (data: Data, url: URL?) {
         guard let url = URL(string: address) else { throw Problem(L("Adresse invalide : \(address)",
                 "Invalid address: \(address)")) }
         var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 60)
@@ -471,7 +476,7 @@ struct Downloader {
         let (data, response) = try await URLSession.shared.data(for: request)
         let code = (response as? HTTPURLResponse)?.statusCode ?? 0
         switch code {
-        case 200: return data
+        case 200: return (data, response.url)
         case 403, 429: throw Problem(L("\(url.host ?? "") limite les requêtes pour l'instant. Réessaie dans une heure.",
                 "\(url.host ?? "") is limiting requests for now. Try again in an hour."))
         case 404: throw Problem(L("Introuvable : \(address)",
@@ -486,11 +491,41 @@ struct Downloader {
         return try JSONDecoder().decode([Release].self, from: data)
     }
 
+    /// Les releases, en ménageant l'API de GitHub, limitée à 60 requêtes par heure sans compte.
+    /// Le flux Atom du dépôt n'a pas cette limite : l'API n'est appelée que s'il a changé.
+    func releases(_ source: Source) async throws -> [Release] {
+        guard source.host == nil else { return try await Downloader.releases(source) }
+        struct Kept: Codable { var feed: String; var date: Date; var list: [Release] }
+        let file = cache.appendingPathComponent("releases").appendingPathComponent(source.id.replacingOccurrences(of: "/", with: "_") + ".json")
+        let kept = (try? Data(contentsOf: file)).flatMap { try? JSONDecoder().decode(Kept.self, from: $0) }
+        let feed = try? await Web.feed(source.repo)
+        let signature = (feed ?? []).map { $0.tag + " " + $0.updated }.joined(separator: "\n")
+        if let kept, feed == nil || kept.feed == signature, -kept.date.timeIntervalSinceNow < 86_400 { return kept.list }
+        do {
+            let list = try await Downloader.releases(source)
+            // Une release toute neuve peut encore attendre ses fichiers : elle sera redemandée.
+            if !(list.first?.assets.isEmpty ?? false) || Known.files[source.id] != nil {
+                try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try? JSONEncoder().encode(Kept(feed: signature, date: Date(), list: list)).write(to: file)
+            }
+            return list
+        } catch {
+            if let feed, let list = try? await Web.releases(source.repo, feed: feed) { return list }
+            if let kept { return kept.list }
+            throw error
+        }
+    }
+
     /// Les zips de la release, ou à défaut ceux rangés dans le dépôt à cette étiquette.
     static func offer(_ release: Release, source: Source) async throws -> Offer {
         var assets = release.assets.filter { Pick.isKextZip($0.name) }
-        if assets.isEmpty { assets = zips(inTree: try await get(source.api + "/git/trees/\(release.tag_name)?recursive=1"),
-                                          source: source, tag: release.tag_name) }
+        if assets.isEmpty {
+            if let paths = Known.files[source.id] {
+                assets = paths.map { Asset(name: ($0 as NSString).lastPathComponent, browser_download_url: source.raw($0, tag: release.tag_name), digest: nil) }
+            } else {
+                assets = zips(inTree: try await get(source.api + "/git/trees/\(release.tag_name)?recursive=1"), source: source, tag: release.tag_name)
+            }
+        }
         guard !assets.isEmpty else { throw Problem(L("Cette release ne contient aucun zip.", "This release has no zip.")) }
         return Offer(tag: release.tag_name, url: release.html_url, notes: release.body ?? "",
                      date: String((release.published_at ?? "").prefix(10)), assets: assets)
@@ -556,6 +591,67 @@ struct Downloader {
         (FileManager.default.enumerator(atPath: folder.path)?.compactMap { $0 as? String } ?? []).sorted()
             .filter { $0.hasSuffix(".kext") && !$0.contains(".kext/") && !$0.contains("__MACOSX") && !$0.contains(".dSYM") }
             .compactMap { try? Kext(folder.appendingPathComponent($0)) }.filter { !$0.executable.isEmpty }
+    }
+}
+
+// MARK: - Pages web de GitHub, sans limite horaire
+
+enum Web {
+    struct Entry { var tag: String; var updated: String; var html: String }
+
+    static func all(_ pattern: String, in text: String) -> [String] {
+        let regex = try! NSRegularExpression(pattern: pattern, options: .dotMatchesLineSeparators)
+        return regex.matches(in: text, range: NSRange(text.startIndex..., in: text)).compactMap { Range($0.range(at: 1), in: text).map { String(text[$0]) } }
+    }
+
+    static func feed(_ repo: String) async throws -> [Entry] {
+        parse(String(decoding: try await Downloader.get("https://github.com/\(repo)/releases.atom"), as: UTF8.self))
+    }
+
+    static func parse(_ atom: String) -> [Entry] {
+        all("<entry>(.*?)</entry>", in: atom).compactMap { entry in
+            guard let tag = all("/releases/tag/([^\"]+)\"", in: entry).first?.removingPercentEncoding else { return nil }
+            return Entry(tag: tag, updated: all("<updated>(.*?)</updated>", in: entry).first ?? "",
+                         html: all("<content[^>]*>(.*?)</content>", in: entry).first ?? "")
+        }
+    }
+
+    /// La même liste que l'API, lue sur le site quand l'API refuse. Seules la dernière stable et la plus récente ont leurs fichiers.
+    static func releases(_ repo: String, feed: [Entry]) async throws -> [Release] {
+        let page = "https://github.com/\(repo)/releases"
+        let latest = (try? await Downloader.fetch(page + "/latest"))?.url.flatMap { url in
+            url.path.contains("/releases/tag/") ? url.lastPathComponent : nil
+        }
+        let stable = feed.firstIndex { $0.tag == latest }
+        var list: [Release] = []
+        for (i, entry) in feed.enumerated() {
+            let early = entry.tag.range(of: "alpha|beta|rc|pre", options: [.regularExpression, .caseInsensitive]) != nil
+            let prerelease = i != stable && (stable == nil || i < stable! || early)
+            var assets: [Asset] = []
+            if i == 0 || i == stable {
+                let tag = entry.tag.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? entry.tag
+                let html = String(decoding: try await Downloader.get(page + "/expanded_assets/" + tag), as: UTF8.self)
+                for path in all("href=\"(/[^\"]+/releases/download/[^\"]+)\"", in: html) where !assets.contains(where: { $0.browser_download_url.hasSuffix(path) }) {
+                    let name = (path as NSString).lastPathComponent
+                    assets.append(Asset(name: name.removingPercentEncoding ?? name, browser_download_url: "https://github.com" + path, digest: nil))
+                }
+            }
+            list.append(Release(tag_name: entry.tag, prerelease: prerelease, draft: false, body: text(entry.html),
+                                html_url: page + "/tag/" + entry.tag, published_at: entry.updated, assets: assets))
+        }
+        return list
+    }
+
+    static func text(_ html: String) -> String {
+        func plain(_ s: String) -> String {
+            [("&lt;", "<"), ("&gt;", ">"), ("&quot;", "\""), ("&#39;", "'"), ("&nbsp;", " "), ("&amp;", "&")].reduce(s) { $0.replacingOccurrences(of: $1.0, with: $1.1) }
+        }
+        var s = plain(html)
+        for (pattern, new) in [("\\n+", " "), ("<li[^>]*>", "\n- "), ("<h[1-6][^>]*>", "\n\n# "), ("</?code[^>]*>", "`"), ("<tr[^>]*>|<br[^>]*>|<p[^>]*>|</h[1-6]>|</ul>", "\n"),
+                               ("</t[dh]>", " "), ("<[^>]+>", ""), ("- \\s*\\n+", "- "), (" *\\n *", "\n"), ("\\n{3,}", "\n\n")] {
+            s = s.replacingOccurrences(of: pattern, with: new, options: .regularExpression)
+        }
+        return plain(s).trimmingCharacters(in: .whitespacesAndNewlines)
     }
 }
 
