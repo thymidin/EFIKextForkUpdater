@@ -16,12 +16,15 @@ struct Problem: LocalizedError {
 
 enum Channel: String, Codable, CaseIterable {
     /// `build` : la dernière compilation de Dortania.
-    case release, pre, build
+    var usesReleases: Bool { self == .release || self == .pre }
+    /// `dev` : le dernier commit compilé par l'intégration continue du dépôt, sans release.
+    case release, pre, build, dev
     var label: String {
         switch self {
         case .release: return "Release"
         case .pre: return "Pre-release"
         case .build: return "Latest build"
+        case .dev: return "Dev build"
         }
     }
 }
@@ -66,7 +69,7 @@ struct Source: Codable, Identifiable, Equatable {
     var reason: String?
     var id: String { ((host.map { $0 + "/" } ?? "") + repo).lowercased() }
     var name: String { (host.map { $0 + "/" } ?? "") + repo }
-    var channels: [Channel] { product == nil ? [.release, .pre] : Channel.allCases }
+    var channels: [Channel] { product == nil ? [.release, .pre, .dev] : Channel.allCases }
     var api: String { host.map { "https://\($0)/api/v1/repos/\(repo)" } ?? "https://api.github.com/repos/\(repo)" }
     func raw(_ path: String, tag: String) -> String {
         host.map { "https://\($0)/\(repo)/raw/tag/\(tag)/\(path)" } ?? "https://raw.githubusercontent.com/\(repo)/\(tag)/\(path)"
@@ -95,6 +98,8 @@ struct Asset: Codable, Equatable {
     var name: String
     var browser_download_url: String
     var digest: String?
+    /// Une seconde adresse pour le même fichier.
+    var alternate: String?
 }
 
 struct Release: Codable, Equatable {
@@ -133,6 +138,8 @@ struct Catalog: Codable {
     var files: [String: [String]] = [:]
     /// Applis à mettre à jour avant leurs kexts.
     var companions: [String: String] = [:]
+    /// Autres dépôts que l'index ouvre pour y reconnaître des kexts.
+    var extra: [String]?
 
     nonisolated(unsafe) static var current = Catalog()
     static let address = "https://raw.githubusercontent.com/thymidin/EFIKextForkUpdater/main/catalog/repositories.json"
@@ -179,7 +186,8 @@ struct BuildIndex: Codable {
 }
 
 enum Known {
-    static func repos(for kext: String) -> [String] { Catalog.current.kexts[kext]?.repositories ?? [] }
+    /// Ceux de la liste, sinon ceux où l'index a trouvé ce kext.
+    static func repos(for kext: String) -> [String] { Catalog.current.kexts[kext]?.repositories ?? BuildIndex.current.repos(for: kext) }
     static func original(of kext: String) -> String? {
         Catalog.current.kexts[kext]?.original ?? Catalog.current.dortania[Dortania.product(of: kext)]
     }
@@ -517,6 +525,7 @@ struct Downloader {
     static func get(_ address: String) async throws -> Data { try await fetch(address).data }
 
     static func fetch(_ address: String) async throws -> (data: Data, url: URL?) {
+        if address.hasPrefix("file://"), let url = URL(string: address) { return (try Data(contentsOf: url), url) }
         guard let url = URL(string: address) else { throw Problem(L("Adresse invalide : \(address)",
                 "Invalid address: \(address)")) }
         var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 60)
@@ -621,14 +630,21 @@ struct Downloader {
     func open(_ asset: Asset, source: Source, offer: Offer) async throws -> URL {
         let files = FileManager.default
         func safe(_ s: String) -> String { s.replacingOccurrences(of: "/", with: "_") }
-        let folder = cache.appendingPathComponent(safe(source.id)).appendingPathComponent(safe(offer.tag)).appendingPathComponent(safe(asset.name))
+        // Un dossier déjà ouvert : le contenu d'un build de développement.
+        if asset.browser_download_url.hasSuffix("/"), let local = URL(string: asset.browser_download_url), local.isFileURL { return local }
+        // Une release « alpha » permanente change de fichier sans changer de nom : l'empreinte les distingue.
+        let print = asset.digest.map { "-" + $0.replacingOccurrences(of: "sha256:", with: "").prefix(12) } ?? ""
+        let folder = cache.appendingPathComponent(safe(source.id)).appendingPathComponent(safe(offer.tag)).appendingPathComponent(safe(asset.name) + print)
         if files.fileExists(atPath: folder.path) { return folder }
         let work = cache.appendingPathComponent("tmp-" + UUID().uuidString)
         let content = work.appendingPathComponent("contenu")
         try files.createDirectory(at: content, withIntermediateDirectories: true)
         defer { try? files.removeItem(at: work) }
         let zip = work.appendingPathComponent("kext.zip")
-        try await Downloader.get(asset.browser_download_url).write(to: zip)
+        do { try await Downloader.get(asset.browser_download_url).write(to: zip) } catch {
+            guard let other = asset.alternate else { throw error }
+            try await Downloader.get(other).write(to: zip)
+        }
         if let digest = asset.digest, digest.hasPrefix("sha256:"), try sha256(zip) != String(digest.dropFirst(7)) {
             throw Problem(L("\(asset.name) est corrompu (empreinte SHA-256).", "\(asset.name) is damaged (SHA-256)."))
         }
@@ -712,6 +728,110 @@ enum Web {
     }
 }
 
+// MARK: - Builds de développement
+
+/// Ce que l'intégration continue d'un dépôt a compilé depuis ses derniers commits, sans en faire une release.
+extension Downloader {
+    private static func isWanted(_ artifact: String) -> Bool {
+        let n = artifact.lowercased()
+        return !["dsym", "source", "log", "screen", "report", "coverage"].contains { n.contains($0) }
+    }
+
+    func devOffer(_ source: Source) async throws -> Offer {
+        let raw = try await source.host == nil ? githubDev(source) : forgejoDev(source)
+        var assets: [Asset] = []
+        for asset in raw.assets.prefix(8) { assets += try await contents(of: asset, source: source, offer: raw) }
+        guard !assets.isEmpty else { throw Problem(L("Le dernier build de développement ne contient aucun kext.", "The latest dev build has no kext.")) }
+        var offer = raw
+        offer.assets = assets
+        return offer
+    }
+
+    /// Un artefact contient des zips, ou directement des kexts, parfois rangés par variante (Debug/, Release/).
+    func contents(of asset: Asset, source: Source, offer: Offer) async throws -> [Asset] {
+        let folder = try await open(asset, source: source, offer: offer), base = String(asset.name.dropLast(4))
+        let paths = (FileManager.default.enumerator(atPath: folder.path)?.compactMap { $0 as? String } ?? []).sorted()
+        let zips = paths.filter { Pick.isKextZip($0) && !$0.contains(".kext/") }
+        if !zips.isEmpty { return zips.map { Asset(name: ($0 as NSString).lastPathComponent, browser_download_url: folder.appendingPathComponent($0).absoluteString) } }
+        let folders = Set(Downloader.kexts(in: folder).map { $0.url.deletingLastPathComponent().path }).sorted()
+        return folders.map { path in
+            let inside = path.dropFirst(folder.path.count).split(separator: "/").map(String.init)
+            return Asset(name: ([base] + inside).joined(separator: "-") + ".zip", browser_download_url: URL(fileURLWithPath: path, isDirectory: true).absoluteString)
+        }
+    }
+
+    private func githubDev(_ source: Source) async throws -> Offer {
+        struct Info: Decodable { var default_branch: String }
+        struct List: Decodable {
+            struct Artifact: Decodable {
+                struct Run: Decodable { var id: Int; var repository_id: Int; var head_repository_id: Int; var head_branch: String?; var head_sha: String }
+                var id: Int, name: String, expired: Bool, digest: String?, created_at: String?, workflow_run: Run?
+            }
+            var artifacts: [Artifact]
+        }
+        struct Run: Decodable { var conclusion: String?; var event: String }
+        let branch = try JSONDecoder().decode(Info.self, from: await Downloader.get(source.api)).default_branch
+        let all = try JSONDecoder().decode(List.self, from: await Downloader.get(source.api + "/actions/artifacts?per_page=100")).artifacts
+        // Seulement la branche principale du dépôt lui-même : jamais le code proposé par quelqu'un d'autre.
+        let own = all.filter { a in
+            guard let run = a.workflow_run else { return false }
+            return !a.expired && run.repository_id == run.head_repository_id && run.head_branch == branch && Downloader.isWanted(a.name)
+        }
+        for id in Array(Set(own.compactMap { $0.workflow_run?.id })).sorted(by: >).prefix(3) {
+            let run = try JSONDecoder().decode(Run.self, from: await Downloader.get(source.api + "/actions/runs/\(id)"))
+            guard run.conclusion == "success", !run.event.hasPrefix("pull_request") else { continue }
+            let artifacts = own.filter { $0.workflow_run?.id == id }, sha = artifacts[0].workflow_run!.head_sha
+            // GitHub demande un compte pour télécharger un artefact. nightly.link le relaie ; l'empreinte donnée par GitHub garantit que c'est le bon.
+            let assets = artifacts.filter { $0.digest?.hasPrefix("sha256:") ?? false }.map { a in
+                Asset(name: a.name.lowercased().hasSuffix(".zip") ? a.name : a.name + ".zip",
+                      browser_download_url: "https://nightly.link/\(source.repo)/actions/artifacts/\(a.id).zip", digest: a.digest,
+                      alternate: "https://nightly.link/\(source.repo)/actions/runs/\(id)/" + (a.name.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? a.name) + ".zip")
+            }
+            guard !assets.isEmpty else { continue }
+            return Offer(tag: "dev " + sha.prefix(7), url: "https://github.com/\(source.repo)/commit/\(sha)", notes: await commits(source, branch: branch),
+                         date: String((artifacts[0].created_at ?? "").prefix(10)), assets: assets)
+        }
+        throw Problem(L("Ce dépôt n'a pas de build de développement récent sur sa branche \(branch).", "This repository has no recent dev build on its \(branch) branch."))
+    }
+
+    /// Forgejo, comme le serveur de ChefKiss : ses « nightlies » sont les artefacts de ses actions.
+    private func forgejoDev(_ source: Source) async throws -> Offer {
+        struct Info: Decodable { var default_branch: String }
+        struct List: Decodable {
+            struct Task: Decodable { var head_branch: String, head_sha: String, run_number: Int, event: String, status: String, created_at: String? }
+            var workflow_runs: [Task]
+        }
+        struct Artifacts: Decodable { struct One: Decodable { var name: String; var status: String? }; var artifacts: [One] }
+        let site = "https://\(source.host!)/\(source.repo)"
+        let branch = try JSONDecoder().decode(Info.self, from: await Downloader.get(source.api)).default_branch
+        let tasks = try JSONDecoder().decode(List.self, from: await Downloader.get(source.api + "/actions/tasks?limit=50")).workflow_runs
+        var tried = Set<Int>(), last: Error?
+        for task in tasks.sorted(by: { $0.run_number > $1.run_number })
+        where task.status == "success" && task.head_branch == branch && !task.event.hasPrefix("pull_request") && tried.count < 5 && tried.insert(task.run_number).inserted {
+            do {
+                let page = "\(site)/actions/runs/\(task.run_number)/artifacts"
+                let found = try JSONDecoder().decode(Artifacts.self, from: await Downloader.get(page)).artifacts
+                let assets = found.filter { $0.status != "expired" && Downloader.isWanted($0.name) }.map { a in
+                    Asset(name: a.name.lowercased().hasSuffix(".zip") ? a.name : a.name + ".zip",
+                          browser_download_url: page + "/" + (a.name.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? a.name))
+                }
+                guard !assets.isEmpty else { continue }
+                return Offer(tag: "dev " + task.head_sha.prefix(7), url: "\(site)/commit/\(task.head_sha)", notes: "", date: String((task.created_at ?? "").prefix(10)), assets: assets)
+            } catch { last = error }
+        }
+        throw last ?? Problem(L("Pas de nightly récente sur \(source.name).", "No recent nightly on \(source.name)."))
+    }
+
+    /// Les derniers commits, lus sur le site pour ne pas entamer la limite de l'API.
+    private func commits(_ source: Source, branch: String) async -> String {
+        guard let data = try? await Downloader.get("https://github.com/\(source.repo)/commits/\(branch).atom") else { return "" }
+        return Web.all("<entry>(.*?)</entry>", in: String(decoding: data, as: UTF8.self)).prefix(15).compactMap { entry in
+            guard let title = Web.all("<title>(.*?)</title>", in: entry).first else { return nil }
+            return "- " + Web.text(title) + " (" + (Web.all("<updated>(.*?)</updated>", in: entry).first ?? "").prefix(10) + ")"
+        }.joined(separator: "\n")
+    }
+}
+
 // MARK: - Détection du dépôt, du canal et de la variante
 
 /// Le build exact d'un kext installé.
@@ -790,7 +910,19 @@ extension Downloader {
             var source = candidate
             source.kexts = [old.executable]
             source.confirmed = false
-            guard let list = try? await releases(source), let newest = try? Pick.release(list, channel: .pre) else { continue }
+            let list = (try? await releases(source)) ?? []
+            guard let newest = try? Pick.release(list, channel: .pre) else {
+                // Aucune release : reste ce que compile son intégration continue.
+                source.channel = .dev
+                guard let offer = try? await devOffer(source) else { continue }
+                if let variant = await match(old, source, offer, macOS: macOS) { source.variant = variant }
+                else if let first = offer.variants.first, !offer.variants.contains(source.variant) { source.variant = first }
+                guard let new = try? await kext(old.executable, of: source, in: offer, macOS: macOS) else { continue }
+                let near = candidates.count > 1 ? old.likeness(to: new) : 0
+                source.reason = L("ce dépôt n'a que des builds de développement", "this repository only has dev builds")
+                if near > (best?.likeness ?? -1) { best = (source, near) }
+                continue
+            }
             let stable = try? Pick.release(list, channel: .release)
             source.channel = stable == nil ? .pre : .release
             var closest: Double?

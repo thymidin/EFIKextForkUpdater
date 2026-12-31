@@ -1,7 +1,8 @@
 #!/bin/bash
-# Seule partie de EFIKextForkUpdater lancée en administrateur. Ne modifie jamais config.plist.
+# Seule partie de EFIKextForkUpdater lancée en administrateur.
 #   scan    <sortie> <partition|auto> <uid>     lit l'EFI
 #   install <nouveaux> <partition> <sauvegarde> <uid> <lecture>   remplace des kexts déjà présents
+#   opencore <nouveaux> <partition> <sauvegarde> <uid> <lecture>  remplace des fichiers d'OpenCore déjà présents, config.plist compris
 #   mount   <partition|auto>     monte l'EFI et la laisse montée
 #   unmount <partition>          la démonte
 set -eu
@@ -56,12 +57,12 @@ rollback() {
     set +e
     if [ "$status" -ne 0 ] && [ -n "$SWAPPED" ]; then
         printf '%s' "$SWAPPED" | while IFS= read -r name; do
-            if [ -d "$OLD/$name" ]; then
+            if [ -e "$OLD/$name" ]; then
                 rm -rf "${KX:?}/${name:?}"
                 mv "$OLD/$name" "$KX/$name"
             fi
         done
-        echo "Les anciens kexts ont été remis en place.|The previous kexts were put back." >&2
+        echo "Les anciens fichiers ont été remis en place.|The previous files were put back." >&2
     fi
     if [ -n "$NEW" ]; then rm -rf "${NEW:?}"; fi
     detach
@@ -94,7 +95,65 @@ scan)
     for k in "$MNT/EFI/OC/Kexts"/*.kext; do
         if [ -d "$k" ]; then $CP "$k" "$OUT/kexts/"; fi
     done
+    # OpenCore et ses modules, sans les sons ni les ACPI.
+    mkdir -p "$OUT/EFI/BOOT" "$OUT/EFI/OC/Resources"
+    for f in "$MNT/EFI/BOOT"/*.[eE][fF][iI]; do if [ -f "$f" ]; then cp "$f" "$OUT/EFI/BOOT/"; fi; done
+    for f in OpenCore.efi config.plist; do if [ -f "$MNT/EFI/OC/$f" ]; then cp "$MNT/EFI/OC/$f" "$OUT/EFI/OC/"; fi; done
+    for d in Drivers Tools; do if [ -d "$MNT/EFI/OC/$d" ]; then $CP "$MNT/EFI/OC/$d" "$OUT/EFI/OC/"; fi; done
+    for d in Image Font Label; do if [ -d "$MNT/EFI/OC/Resources/$d" ]; then $CP "$MNT/EFI/OC/Resources/$d" "$OUT/EFI/OC/Resources/"; fi; done
     chown -R "$OWNER" "$OUT"
+    echo "PART=$PART"
+    ;;
+opencore)
+    STAGE="$2"; BACKUP="$4"; OWNER="$5"; SEEN="$6"
+    trap rollback EXIT
+    attach "$3" || die "Impossible de monter $3.|Could not mount $3."
+    has_oc || die "Pas d'OpenCore sur $3.|No OpenCore on $3."
+    KX="$MNT/EFI"; NEW="$MNT/EFIKextForkUpdater/nouveau"; OLD="$MNT/EFIKextForkUpdater/opencore-precedent"
+    LIST="$(cd "$STAGE" && find . -type f ! -name '._*' ! -name .DS_Store | sed 's|^\./||' | sort)"
+    [ -n "$LIST" ] || die "Rien à installer.|Nothing to install."
+
+    # 1. L'EFI est celle qui a été lue et vérifiée.
+    while IFS= read -r f; do
+        [ -f "$KX/$f" ] || die "$f n'est plus dans l'EFI.|$f is no longer in the EFI."
+        [ -s "$STAGE/$f" ] || die "$f est vide.|$f is empty."
+        cmp -s "$SEEN/$f" "$KX/$f" || die "$f a changé depuis la dernière lecture : relis l'EFI.|$f changed since the last read: read the EFI again."
+    done <<< "$LIST"
+
+    # 2. Sauvegarde de tout OpenCore sur le disque, relue.
+    mkdir -p "$BACKUP/EFI" "$BACKUP/opencore"
+    for d in OC BOOT; do
+        if [ -d "$KX/$d" ]; then
+            $CP "$KX/$d" "$BACKUP/EFI/$d"
+            diff -r "$KX/$d" "$BACKUP/EFI/$d" >/dev/null || die "La sauvegarde de EFI/$d est incomplète.|The backup of EFI/$d is incomplete."
+        fi
+    done
+    while IFS= read -r f; do mkdir -p "$BACKUP/opencore/$(dirname "$f")"; cp "$KX/$f" "$BACKUP/opencore/$f"; done <<< "$LIST"
+    chown -R "$OWNER" "$BACKUP"; chmod -R go-rwx "$BACKUP"
+
+    # 3. Copie à côté des fichiers actuels, relue. Rien n'a encore changé à ce stade.
+    rm -rf "${NEW:?}" "${OLD:?}"
+    need=$(( $(du -sk "$STAGE" | awk '{ print $1 }') + 1024 ))
+    room="$(df -k "$MNT" | awk 'NR == 2 { print $4 }')"
+    [ "$room" -ge "$need" ] || die "Pas assez de place sur l'EFI : $((need / 1024)) Mo nécessaires, $((room / 1024)) Mo libres.|Not enough room on the EFI: $((need / 1024)) MB needed, $((room / 1024)) MB free."
+    while IFS= read -r f; do
+        mkdir -p "$NEW/$(dirname "$f")" "$OLD/$(dirname "$f")"
+        cp "$STAGE/$f" "$NEW/$f"
+        cmp -s "$STAGE/$f" "$NEW/$f" || die "La copie sur l'EFI est incomplète.|The copy to the EFI is incomplete."
+    done <<< "$LIST"
+    sync
+
+    # 4. Échange par renommage. En cas d'erreur, rollback remet tout.
+    while IFS= read -r f; do
+        SWAPPED="$SWAPPED$f
+"
+        mv "$KX/$f" "$OLD/$f"
+        mv "$NEW/$f" "$KX/$f"
+    done <<< "$LIST"
+    while IFS= read -r f; do
+        cmp -s "$STAGE/$f" "$KX/$f" || die "Vérification finale échouée.|The final check failed."
+    done <<< "$LIST"
+    SWAPPED=""
     echo "PART=$PART"
     ;;
 install)

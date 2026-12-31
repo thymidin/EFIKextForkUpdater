@@ -5,7 +5,7 @@ import json, re, pathlib
 root = pathlib.Path(__file__).resolve().parent.parent
 c = json.loads((root / "catalog/repositories.json").read_text())
 CATEGORIES = [
-    ("Graphics", "WhateverGreen NootedRed UEFIGraphicsFB BrightnessKeys"),
+    ("Graphics", "WhateverGreen NootedRed NootRX UEFIGraphicsFB BrightnessKeys"),
     ("Audio", "AppleALC SimpleHDA"),
     ("Wi-Fi", "AirportItlwm itlwm ForbiddenItlwm AirportBrcmFixup"),
     ("Bluetooth", "BTLEAdvFixup IntelBluetoothFirmware BrcmPatchRAM BT4LEContinuityFixup"),

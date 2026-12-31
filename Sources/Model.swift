@@ -45,6 +45,8 @@ struct Orphan: Identifiable {
 }
 
 struct Backup: Identifiable {
+    /// Fichiers d'OpenCore remplacés, rangés comme dans EFI/.
+    var opencore: [String] = []
     var url: URL
     var date: Date
     var kexts: [String]
@@ -58,7 +60,7 @@ final class Model: ObservableObject {
     @Published private(set) var rows: [Row] = []
     @Published private(set) var orphans: [Orphan] = []
     @Published private(set) var backups: [Backup] = []
-    @Published private(set) var busy: String?
+    @Published var busy: String?
     private(set) var isWriting = false
     @Published private(set) var efiRead: Date?
     @Published private(set) var lastCheck: Date?
@@ -67,15 +69,16 @@ final class Model: ObservableObject {
     /// Dossier où l'EFI est montée, s'il y en a un.
     @Published private(set) var efiMount: String?
     private var choosingToMount = false
+    @Published var openCore = OCState()
     @Published var restartNeeded = false
     @Published private(set) var newVersion: Release?
 
-    private let defaults = UserDefaults.standard
-    private let files = FileManager.default
-    private let support: URL
-    private let loader: Downloader
-    private var snapshot: URL { support.appendingPathComponent("EFI") }
-    private var stageFolder: URL { support.appendingPathComponent("Stage") }
+    let defaults = UserDefaults.standard
+    let files = FileManager.default
+    let support: URL
+    let loader: Downloader
+    var snapshot: URL { support.appendingPathComponent("EFI") }
+    var stageFolder: URL { support.appendingPathComponent("Stage") }
     private var backupsFolder: URL { support.appendingPathComponent("Backups") }
     private var sources: [Source] { didSet { save(sources, "sources2") } }
     /// Kexts que l'utilisateur ne veut pas mettre à jour, par nom de dossier.
@@ -88,12 +91,13 @@ final class Model: ObservableObject {
         get { Set(defaults.stringArray(forKey: "dismissed") ?? []) }
         set { defaults.set(newValue.sorted(), forKey: "dismissed") }
     }
+    private var devBuilds: [String: (date: Date, value: Offer)] = [:]
     private var catalog: (date: Date, value: Dortania)?
     private var oldBuilds: Data?
     /// Les mises à jour cochées, par nom de dossier.
     @Published private(set) var selected: Set<String> = []
     private var known: [String: (date: Date, value: [Release])] = [:]
-    private var partition: String? {
+    var partition: String? {
         get { defaults.string(forKey: "partition") }
         set { defaults.set(newValue, forKey: "partition") }
     }
@@ -125,7 +129,7 @@ final class Model: ObservableObject {
 
     private func readSnapshotDate() {
         // La toute première version ne copiait pas les kexts en entier : il faut relire l'EFI.
-        guard defaults.integer(forKey: "snapshotFormat") == 2 else { efiRead = nil; return }
+        guard defaults.integer(forKey: "snapshotFormat") == 3 else { efiRead = nil; return }
         let config = snapshot.appendingPathComponent("config.plist").path
         efiRead = (try? files.attributesOfItem(atPath: config))?[.modificationDate] as? Date
     }
@@ -161,7 +165,7 @@ final class Model: ObservableObject {
             partition = Root.value("PART", in: text)
             try? files.removeItem(at: snapshot)
             try files.moveItem(at: out, to: snapshot)
-            defaults.set(2, forKey: "snapshotFormat")
+            defaults.set(3, forKey: "snapshotFormat")
             readSnapshotDate()
             busy = nil
             await check()
@@ -255,6 +259,8 @@ final class Model: ObservableObject {
         }
         selected.formIntersection(updates.flatMap(updatable))
         guard only == nil else { return }
+        busy = L("Recherche d'OpenCore…", "Looking for OpenCore…")
+        await checkOpenCore()
         lastCheck = Date()
         defaults.set(lastCheck, forKey: "lastCheck")
         newVersion = await SelfUpdate.available(loader)
@@ -282,19 +288,25 @@ final class Model: ObservableObject {
     }
 
     /// La version du canal choisi.
-    private func offer(for source: Source) async throws -> Offer {
+    func offer(for source: Source) async throws -> Offer {
         if source.channel == .build, let product = source.product {
             guard let entry = try await dortania().products[product] else {
                 throw Problem(L("\(product) n'est plus dans le catalogue de Dortania.", "\(product) is no longer in the Dortania catalog."))
             }
             return entry.offer
         }
+        if source.channel == .dev {
+            if let kept = devBuilds[source.id], -kept.date.timeIntervalSinceNow < 1800 { return kept.value }
+            let offer = try await loader.devOffer(source)
+            devBuilds[source.id] = (Date(), offer)
+            return offer
+        }
         let list = try await releases(source)
         let release = try list.first { $0.tag_name == source.pinned } ?? Pick.release(list, channel: source.channel)
         return try await Downloader.offer(release, source: source)
     }
 
-    private func releases(_ source: Source) async throws -> [Release] {
+    func releases(_ source: Source) async throws -> [Release] {
         if let kept = known[source.id], -kept.date.timeIntervalSinceNow < 600 { return kept.value }
         let list = try await loader.releases(source)
         known[source.id] = (Date(), list)
@@ -308,7 +320,7 @@ final class Model: ObservableObject {
         let list = (try? await releases(source)) ?? []
         if let offered {
             let pre = list.first { $0.tag_name == offered.tag }?.prerelease ?? false
-            return Origin(tag: offered.tag, channel: source.channel == .build ? .build : pre ? .pre : .release, variant: source.variant)
+            return Origin(tag: offered.tag, channel: !source.channel.usesReleases ? source.channel : pre ? .pre : .release, variant: source.variant)
         }
         guard let print = try? old.fingerprint().joined(separator: " ") else { return nil }
         struct Kept: Codable { var origin: Origin? }
@@ -337,9 +349,9 @@ final class Model: ObservableObject {
     }
 
     /// Ce qui a changé depuis la version installée.
-    private func changelog(_ source: Source, _ offer: Offer, installed: String, build: String?) async -> String {
+    func changelog(_ source: Source, _ offer: Offer, installed: String, build: String?) async -> String {
         var notes = ""
-        if source.channel != .build, let list = try? await releases(source), let release = list.first(where: { $0.tag_name == offer.tag }) {
+        if source.channel.usesReleases, let list = try? await releases(source), let release = list.first(where: { $0.tag_name == offer.tag }) {
             notes = Changelog.notes(list, from: release, after: installed, build: build)
         }
         if notes.isEmpty {
@@ -355,7 +367,7 @@ final class Model: ObservableObject {
         do {
             let offer = try await offer(for: source)
             row.offer = offer
-            if source.channel != .build, let list = try? await releases(source) {
+            if source.channel.usesReleases, let list = try? await releases(source) {
                 row.versions = Pick.list(list, channel: source.channel).map { ($0.tag_name, String(($0.published_at ?? "").prefix(10))) }
             }
             guard let config else { return row }
@@ -450,6 +462,16 @@ final class Model: ObservableObject {
     func restore(_ backup: Backup) async {
         guard busy == nil, let partition else { return }
         busy = L("Retour en arrière…", "Going back…")
+        if !backup.opencore.isEmpty {
+            do {
+                try? files.removeItem(at: stageFolder)
+                try files.copyItem(at: backup.url.appendingPathComponent("opencore"), to: stageFolder)
+                try await placeOpenCore(partition)
+                busy = nil
+                await check()
+            } catch { busy = nil; show(error) }
+            return
+        }
         do {
             let config = try OCConfig(snapshot.appendingPathComponent("config.plist"))
             let folder = backup.url.appendingPathComponent("kexts")
@@ -463,10 +485,7 @@ final class Model: ObservableObject {
 
     /// Lance le script en administrateur, puis met à jour la copie locale de l'EFI.
     private func place(_ partition: String) async throws {
-        let format = DateFormatter()
-        format.locale = Locale(identifier: "en_US_POSIX")
-        format.dateFormat = "yyyy-MM-dd HH.mm.ss"
-        let backup = backupsFolder.appendingPathComponent(format.string(from: Date()))
+        let backup = newBackupFolder()
         let kexts = snapshot.appendingPathComponent("kexts")
         isWriting = true
         defer { isWriting = false }
@@ -478,6 +497,19 @@ final class Model: ObservableObject {
             try? files.removeItem(at: target)
             try files.copyItem(at: stageFolder.appendingPathComponent(name), to: target)
         }
+        finishedWriting()
+    }
+
+    func newBackupFolder() -> URL {
+        let format = DateFormatter()
+        format.locale = Locale(identifier: "en_US_POSIX")
+        format.dateFormat = "yyyy-MM-dd HH.mm.ss"
+        return backupsFolder.appendingPathComponent(format.string(from: Date()))
+    }
+
+    func setWriting(_ on: Bool) { isWriting = on }
+
+    func finishedWriting() {
         restartNeeded = true
         loadBackups()
         for old in backups.dropFirst(10) { try? files.removeItem(at: old.url) }
@@ -490,7 +522,12 @@ final class Model: ObservableObject {
             let url = backupsFolder.appendingPathComponent(name)
             let kexts = ((try? files.contentsOfDirectory(atPath: url.appendingPathComponent("kexts").path)) ?? []).filter { $0.hasSuffix(".kext") }.sorted()
             let date = (try? files.attributesOfItem(atPath: url.path))?[.creationDate] as? Date
-            return kexts.isEmpty ? nil : Backup(url: url, date: date ?? .distantPast, kexts: kexts)
+            let core = url.appendingPathComponent("opencore")
+            let opencore = (files.enumerator(atPath: core.path)?.compactMap { $0 as? String } ?? []).filter { path in
+                var isFolder: ObjCBool = false
+                return files.fileExists(atPath: core.appendingPathComponent(path).path, isDirectory: &isFolder) && !isFolder.boolValue
+            }.sorted()
+            return kexts.isEmpty && opencore.isEmpty ? nil : Backup(opencore: opencore, url: url, date: date ?? .distantPast, kexts: kexts)
         }
     }
 
@@ -579,7 +616,12 @@ final class Model: ObservableObject {
             let list = try await loader.releases(source)
             known[source.id] = (Date(), list)
             source.channel = list.contains { !$0.draft && !$0.prerelease } ? .release : .pre
-            let offer = try await Downloader.offer(Pick.release(list, channel: source.channel), source: source)
+            let offer: Offer
+            do { offer = try await Downloader.offer(Pick.release(list, channel: source.channel), source: source) } catch {
+                // Pas de release exploitable : le dernier build de développement, s'il y en a un.
+                source.channel = .dev
+                do { offer = try await self.offer(for: source) } catch let other { throw Problem(error.localizedDescription + "\n" + other.localizedDescription) }
+            }
             if let first = offer.variants.first, !offer.variants.contains(source.variant) { source.variant = first }
             let installed = Set(installedKexts().map(\.executable))
             let inside = try await loader.contents(of: offer, source: source, installed: Array(installed), macOS: MacOS.current)
@@ -589,7 +631,7 @@ final class Model: ObservableObject {
                 throw Problem(L("Rien à mettre à jour dans ton EFI depuis ce dépôt. Il contient : \(list).",
                                 "Nothing in your EFI can be updated from this repository. It has: \(list)."))
             }
-            if let old = installedKexts().first(where: { source.kexts.contains($0.executable) }),
+            if source.channel != .dev, let old = installedKexts().first(where: { source.kexts.contains($0.executable) }),
                let found = await loader.detect(old, among: [source], releases: { try await self.releases($0) }, macOS: MacOS.current) {
                 source.channel = found.source.channel
                 source.variant = found.source.variant
@@ -688,7 +730,7 @@ final class Model: ObservableObject {
         }
     }
 
-    private func show(_ error: Error) {
+    func show(_ error: Error) {
         if error is CancellationError { return }
         message = error.localizedDescription
     }

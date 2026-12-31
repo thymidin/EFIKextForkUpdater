@@ -1,10 +1,12 @@
 # EFIKextForkUpdater
 
-A menu bar app for OpenCore hackintoshes. It updates the kexts in your EFI: the usual ones, and forks from any repository.
+A menu bar app for OpenCore hackintoshes. It updates the kexts in your EFI, the usual ones and forks from any repository, and OpenCore itself.
 
 - **Usual kexts** (Lilu, VirtualSMC, AppleALC, NVMeFix, VoodooI2C…): recognized in your EFI. Official **Release**, **Pre-release**, or **Latest build** from [Dortania](https://dortania.github.io/builds/).
 - **Forks**: detected by comparing your kext with the published ones, then marked “to confirm”. The channel and the variant are suggested too.
 - **Any other kext**: paste a repository link (GitHub, Forgejo or Gitea). The app opens its zips, recognizes the kexts you have and picks the build for your macOS.
+- **Dev builds**: what a repository's GitHub Actions compiled from its latest commits without a release, and ChefKiss nightlies.
+- **OpenCore**: its files, its optional modules, and your `config.plist`. [See below](#updating-opencore).
 - **Variant**: Release, Research Release or Debug, when published.
 - **EFI partition**: mount, open and unmount it from the window or the menu bar.
 
@@ -29,6 +31,7 @@ These are recognized on their own, with their original author, their forks and t
 | --- | --- | --- | :---: |
 | WhateverGreen | [acidanthera/WhateverGreen](https://github.com/acidanthera/WhateverGreen) | [lshbluesky/WhateverGreen](https://github.com/lshbluesky/WhateverGreen), [miyatimusica/WhateverGreen-IceLake-HDMIB](https://github.com/miyatimusica/WhateverGreen-IceLake-HDMIB) | ✓ |
 | NootedRed | [AppleHax/NootedRed](https://git.chefkiss.dev/AppleHax/NootedRed) | [steve12311/NootedRed](https://github.com/steve12311/NootedRed) | – |
+| NootRX | [AppleHax/NootRX](https://git.chefkiss.dev/AppleHax/NootRX) | – | – |
 | UEFIGraphicsFB | [acidanthera/UEFIGraphicsFB](https://github.com/acidanthera/UEFIGraphicsFB) | – | ✓ |
 | BrightnessKeys | [acidanthera/BrightnessKeys](https://github.com/acidanthera/BrightnessKeys) | – | ✓ |
 
@@ -139,8 +142,24 @@ These are recognized on their own, with their original author, their forks and t
 - It never installs an older version unless you ask for it.
 - Folder names such as `BTLEAdvFixup-Tahoe.kext` are kept, and each one gets the build for its macOS.
 - The app updates itself from this repository's releases while its window is closed, then comes back in the menu bar. You can turn this off in Settings.
-- `config.plist` is never changed: boot-args, load order and `MinKernel`/`MaxKernel` stay as they are. The app lists the boot-args that the release notes mention; adding them is up to you.
+- Updating kexts never changes `config.plist`: boot-args, load order and `MinKernel`/`MaxKernel` stay as they are. The app lists the boot-args that the release notes mention; adding them is up to you.
 - It refuses to install when OpenCore Vault is on, when a kext needs a newer Lilu, or when its layout no longer matches `config.plist`.
+
+- Dev builds come from the repository's main branch only, never from someone's pull request. GitHub asks for an account to download them, so they go through [nightly.link](https://nightly.link); the app checks each file against the SHA-256 that GitHub gives.
+
+## Updating OpenCore
+
+Choose **Release** or **Latest build**, then **Prepare the update…**. Nothing is written until you have seen everything:
+
+- **Required files** are replaced together, because OpenCore needs them to be the same version: `OpenCore.efi`, `BOOTx64.efi` (only if it is OpenCore's, never Windows'), `OpenRuntime.efi` and the OpenCore drivers you use.
+- **Optional files** are yours to check: other drivers, tools, `HfsPlus.efi`, picker images. The app only replaces files you already have.
+- **config.plist** is adapted to the new version:
+  - [ocvalidate](https://github.com/acidanthera/OpenCorePkg/tree/master/Utilities/ocvalidate), OpenCore's own checker, says which keys are missing or gone. Only those are added or removed. If it has nothing to say, the file is not touched.
+  - A new key gets its *Failsafe* value from OpenCore's documentation, which is what OpenCore already does when the key is missing. So nothing changes in how your PC boots. You can pick the sample value instead.
+  - Settings that were renamed are carried over. If one is lost for good, you have to accept it.
+  - The rest of the file keeps its exact text. The result is compared value by value with the original, then checked again by ocvalidate. If anything is off, nothing is installed.
+
+It refuses to go on with OpenCore Vault, an `OpenCore.efi` signed for UEFI Secure Boot, 32-bit OpenCore, or emulated NVRAM from before OpenCore 0.8.
 
 ## Add a repository to the list
 
@@ -150,7 +169,7 @@ Every day, a [workflow](.github/workflows/catalog.yml) opens the kexts published
 
 ## If the Mac no longer boots
 
-Keep a bootable USB key with a working EFI. From macOS, use **Go back…** in the app. From Windows or Linux, the previous kexts are on the EFI partition in `EFIKextForkUpdater/precedent`: copy them back to `EFI/OC/Kexts`.
+Keep a bootable USB key with a working EFI. From macOS, use **Go back…** in the app. From Windows or Linux, the previous kexts are on the EFI partition in `EFIKextForkUpdater/precedent`: copy them back to `EFI/OC/Kexts`. After an OpenCore update, copy what is in `EFIKextForkUpdater/opencore-precedent` back into `EFI`.
 
 Backups are in `~/Library/Application Support/EFIKextForkUpdater/Backups`. They include your `config.plist`, so your serial number: don't share them.
 
@@ -168,7 +187,7 @@ This app only delivers the work of others. All the credit for the kexts goes to 
 - [acidanthera](https://github.com/acidanthera): AirportBrcmFixup, AppleALC, BrcmPatchRAM, BrightnessKeys, BT4LEContinuityFixup, CPUFriend, CpuTopologySync, CpuTscSync, CryptexFixup, DebugEnhancer, EmeraldSDHC, FeatureUnlock, HibernationFixup, IntelMausi, Lilu, MacHyperVSupport, NVMeFix, RestrictEvents, RTCMemoryFixup, UEFIGraphicsFB, VirtualSMC, VoodooInput, VoodooPS2, WhateverGreen
 - [al3xtjames](https://github.com/al3xtjames): NoTouchID
 - [aluveitie](https://github.com/aluveitie): RadeonSensor
-- [ChefKiss (AppleHax)](https://git.chefkiss.dev/AppleHax): ForgedInvariant, NootedRed
+- [ChefKiss (AppleHax)](https://git.chefkiss.dev/AppleHax): ForgedInvariant, NootedRed, NootRX
 - [blankmac](https://github.com/blankmac): AlpsHID
 - [Carnations-Botanica](https://github.com/Carnations-Botanica): iBridged
 - [cdf](https://github.com/cdf): Innie
@@ -207,6 +226,8 @@ Thanks also to:
 
 - [Dortania](https://github.com/dortania) for the [daily builds](https://dortania.github.io/builds/) and the guides.
 - [acidanthera](https://github.com/acidanthera) for [OpenCore](https://github.com/acidanthera/OpenCorePkg) and [Lilu](https://github.com/acidanthera/Lilu), which all this relies on.
-- [OC Auxiliary Tools](https://github.com/ic005k/OCAuxiliaryTools), which already let people update kexts from repositories of their choice.
+- [OC Auxiliary Tools](https://github.com/ic005k/OCAuxiliaryTools) by ic005k, which already updated kexts and OpenCore from one place and showed the way. None of its code is used here.
+- [5T33Z0](https://github.com/5T33Z0/OCLP4Hackintosh/blob/main/docs/Forks.md) for the list of kext forks still alive.
+- [nightly.link](https://github.com/oprypin/nightly.link) by Oleh Prypin, for the dev builds.
 
 This project is not affiliated with any of them.

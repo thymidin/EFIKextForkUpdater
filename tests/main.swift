@@ -41,6 +41,21 @@ func link(_ s: String) -> String? { Source.parse(s).map { $0.name + " " + $0.api
 check(link("https://github.com/laobamac/SimpleHDA/releases") == "laobamac/SimpleHDA https://api.github.com/repos/laobamac/SimpleHDA", "lien GitHub")
 check(link("https://chefkiss.dev/applehax/forgedinvariant/") == "git.chefkiss.dev/applehax/forgedinvariant https://git.chefkiss.dev/api/v1/repos/applehax/forgedinvariant", "lien ChefKiss")
 check(link("acidanthera/Lilu") == "acidanthera/Lilu https://api.github.com/repos/acidanthera/Lilu" && link("Lilu") == nil, "auteur/nom")
+// Un artefact de build : kexts rangés par variante, puis zips dans un zip.
+do {
+    let art = cache.appendingPathComponent("artefact"), files = FileManager.default
+    try? files.removeItem(at: art)
+    for variant in ["Debug", "Release"] {
+        try files.createDirectory(at: art.appendingPathComponent("build/" + variant), withIntermediateDirectories: true)
+        try files.copyItem(at: efi("Lilu.kext").url, to: art.appendingPathComponent("build/\(variant)/Lilu.kext"))
+    }
+    let dev = Downloader(cache: cache), src = Source(repo: "a/b", kexts: ["Lilu"], channel: .dev)
+    let assets = try await dev.contents(of: Asset(name: "Artifacts.zip", browser_download_url: art.absoluteString + (art.absoluteString.hasSuffix("/") ? "" : "/")), source: src, offer: offer("a/b", "dev", []))
+    let made = Offer(tag: "dev", url: "", notes: "", date: "", assets: assets)
+    check(made.variants == [.release, .debug], "build de développement : variantes Debug/ et Release/ \(assets.map(\.name))")
+    let picked = try await dev.kext("Lilu", of: src, in: made, macOS: 26)
+    check(picked.url.path.contains("/Release/"), "build de développement : bonne variante prise")
+}
 check(try Pick.release([github("a2", true), github("b1", false)], channel: .release).tag_name == "b1", "canal Release")
 check(try Pick.release([github("a2", true), github("b1", false)], channel: .pre).tag_name == "a2", "canal Pre-release")
 fails("que des pre-releases") { _ = try Pick.release([github("a2", true)], channel: .release) }

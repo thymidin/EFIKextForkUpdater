@@ -60,6 +60,7 @@ struct MainView: View {
                         .disabled(model.busy != nil)
                     }
                 }
+                if model.openCore.status != .unknown { Section { OpenCoreCard(model: model) } }
                 ForEach(model.rows) { row in
                     Section {
                         RowView(model: model, row: row, install: { back in
@@ -88,7 +89,7 @@ struct MainView: View {
                             HStack {
                                 VStack(alignment: .leading) {
                                     Text(backup.date, format: .dateTime.day().month().year().hour().minute())
-                                    Text(backup.kexts.joined(separator: ", ")).font(.caption).foregroundStyle(.secondary)
+                                    Text(backup.opencore.isEmpty ? backup.kexts.joined(separator: ", ") : "OpenCore : " + backup.opencore.joined(separator: ", ")).lineLimit(3).font(.caption).foregroundStyle(.secondary)
                                 }
                                 Spacer()
                                 Button(L("Remettre…", "Go back…")) { restoring = backup }
@@ -123,9 +124,12 @@ struct MainView: View {
             footer.padding(12)
         }
         .frame(minWidth: 600, minHeight: 480)
+        .sheet(isPresented: Binding(get: { model.openCore.plan != nil }, set: { if !$0, model.busy == nil { model.openCore.plan = nil } })) {
+            if let plan = model.openCore.plan { OpenCoreSheet(model: model, plan: plan) }
+        }
         .sheet(isPresented: $adding) { AddView(model: model) }
         .sheet(isPresented: Binding(get: { looking != nil }, set: { if !$0 { looking = nil } })) { RepositoriesView(model: model, kext: looking ?? "") }
-        .alert(L("Problème", "Problem"), isPresented: Binding(get: { model.message != nil }, set: { if !$0 { model.message = nil } })) {
+        .alert(L("Problème", "Problem"), isPresented: Binding(get: { model.message != nil && model.openCore.plan == nil }, set: { if !$0 { model.message = nil } })) {
             Button("OK") {}
         } message: { Text(model.message ?? "") }
         .confirmationDialog(L("Plusieurs partitions EFI ont OpenCore. Laquelle démarre ce Mac ?",
@@ -142,10 +146,10 @@ struct MainView: View {
                 Task { await model.install(chosen, only: only, goBack: back) }
             }
         } message: { Text(confirmation) }
-        .confirmationDialog(L("Remettre ces anciens kexts ?", "Put these older kexts back?"),
+        .confirmationDialog(L("Remettre ces anciens fichiers ?", "Put these older files back?"),
                             isPresented: Binding(get: { restoring != nil }, set: { if !$0 { restoring = nil } })) {
             Button(L("Remettre", "Put back")) { if let backup = restoring { Task { await model.restore(backup) } } }
-        } message: { Text(restoring?.kexts.joined(separator: "\n") ?? "") }
+        } message: { Text(((restoring?.opencore ?? []) + (restoring?.kexts ?? [])).joined(separator: "\n")) }
     }
 
     private var confirmation: String {
@@ -216,6 +220,7 @@ struct OriginBadges: View {
                 case .release: badge("Release", .green)
                 case .pre: badge("Pre-release", .orange)
                 case .build: badge("Latest build", .blue)
+                case .dev: badge("Dev build", .pink)
                 }
                 switch origin.variant {
                 case .release: EmptyView()

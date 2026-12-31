@@ -69,6 +69,32 @@ rm "$T/bin/df"
 echo x >> "$KX/NootedRed.kext/Contents/Info.plist"
 ok "kext modifié à la main : refus" '! bash "$S" install "$NEWK" disk0s1 "$T/sauv5" "$U" "$T/lu/kexts" 2>"$T/err" && grep -q "NootedRed.kext a changé" "$T/err"'
 rm -f "$T"/*.on; rm -rf "$T/disk1s1/EFI/OC"
+# OpenCore : modules et config.plist.
+rm -rf "$T/disk0s1/EFI" "$T/disk0s1/EFIKextForkUpdater"; cp -R "$T/origine" "$T/disk0s1/EFI"
+bash "$S" scan "$T/luoc" disk0s1 "$U" >/dev/null
+ok "lecture : OpenCore, BOOT, Drivers et config.plist" 'cmp "$T/luoc/EFI/OC/OpenCore.efi" "$T/origine/OC/OpenCore.efi" && cmp "$T/luoc/EFI/BOOT/BOOTx64.efi" "$T/origine/BOOT/BOOTx64.efi" && diff -r "$T/luoc/EFI/OC/Drivers" "$T/origine/OC/Drivers" && cmp "$T/luoc/EFI/OC/config.plist" "$T/origine/OC/config.plist"'
+O="$T/oc"; mkdir -p "$O/BOOT" "$O/OC/Drivers"
+for f in BOOT/BOOTx64.efi OC/OpenCore.efi OC/Drivers/OpenRuntime.efi OC/config.plist; do echo "nouveau $f" > "$O/$f"; done
+opencore() { bash "$S" opencore "$1" disk0s1 "$2" "$U" "${3:-$T/luoc/EFI}"; }
+ok "OpenCore installé" 'opencore "$O" "$T/soc" >/dev/null && for f in BOOT/BOOTx64.efi OC/OpenCore.efi OC/Drivers/OpenRuntime.efi OC/config.plist; do cmp "$O/$f" "$T/disk0s1/EFI/$f" || exit 1; done'
+ok "rien d'autre n'a bougé" '[ "$(diff -rq "$T/origine" "$T/disk0s1/EFI" | wc -l | tr -d " ")" = 4 ]'
+ok "sauvegarde complète d'OpenCore" 'diff -r "$T/origine" "$T/soc/EFI"'
+ok "anciens fichiers gardés sur l'EFI" 'cmp "$T/origine/OC/config.plist" "$T/disk0s1/EFIKextForkUpdater/opencore-precedent/OC/config.plist"'
+ok "retour en arrière : tout OpenCore d'origine" 'opencore "$T/soc/opencore" "$T/soc2" "$O" >/dev/null && diff -r "$T/origine" "$T/disk0s1/EFI"'
+rm -f "$T/n"; cat > "$T/bin/mv" <<'X'
+#!/bin/bash
+n=$(( $(cat "$FAKE/n" 2>/dev/null || echo 0) + 1 )); echo $n > "$FAKE/n"
+[ $n -eq 6 ] && { echo "panne simulée" >&2; exit 1; }
+exec /bin/mv "$@"
+X
+chmod +x "$T/bin/mv"
+ok "panne en plein échange d'OpenCore : tout est remis" '! opencore "$O" "$T/soc3" 2>/dev/null >&2 && diff -r "$T/origine" "$T/disk0s1/EFI"'
+rm "$T/bin/mv"
+echo "<!-- modifié -->" >> "$T/disk0s1/EFI/OC/config.plist"
+ok "config.plist modifié entre-temps : refus" '! opencore "$O" "$T/soc4" 2>"$T/err" && grep -q "config.plist a changé" "$T/err"'
+cp "$T/origine/OC/config.plist" "$T/disk0s1/EFI/OC/config.plist"
+ok "fichier absent de l'EFI : jamais ajouté" 'mkdir -p "$T/plus/OC/Drivers"; echo x > "$T/plus/OC/Drivers/Inconnu.efi"; ! opencore "$T/plus" "$T/soc5" 2>/dev/null && [ ! -e "$T/disk0s1/EFI/OC/Drivers/Inconnu.efi" ]'
+rm -f "$T"/*.on
 ok "monter : partition trouvée et laissée montée" '[ "$(bash "$S" mount auto)" = PART=disk0s1 ] && [ -f "$T/disk0s1.on" ]'
 ok "monter deux fois : sans effet" '[ "$(bash "$S" mount disk0s1)" = PART=disk0s1 ] && [ -f "$T/disk0s1.on" ]'
 bash "$S" scan "$T/lu6" disk0s1 "$U" >/dev/null

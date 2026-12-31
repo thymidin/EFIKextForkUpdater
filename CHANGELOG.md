@@ -13,7 +13,10 @@ All notable changes to EFIKextForkUpdater. Each release's notes on GitHub are ta
 - Variant: Release, Research Release or Debug, when the repository publishes them.
 - Compares the kexts themselves, because forks often keep the same version number from one build to the next.
 - Replaces kexts in one click, after a backup, and can put the older ones back. Any kext can be left out of updates.
-- Never changes config.plist. Shows which boot-args the release notes mention, and whether you have them.
+- Updates OpenCore: the files that must match it are replaced together, the others are optional.
+- Adapts config.plist to the new OpenCore version. Only the keys that OpenCore's own ocvalidate reports are added or removed, new keys get the value OpenCore already uses when they are missing, and nothing is installed unless ocvalidate accepts the result.
+- Dev builds: what GitHub Actions compiled from the latest commits, and ChefKiss nightlies.
+- Updating kexts never changes config.plist. Shows which boot-args the release notes mention, and whether you have them.
 - Checks Lilu's version, OpenCore Vault and the kext's layout before installing.
 - When the version number stays the same, finds which release your kext comes from and shows it: pre-release.2 → pre-release.4. A menu lists every version, so you can pick one.
 - Recognizes the exact build of each kext from an index updated every day: original or fork, channel and variant. The index and the list of repositories are on GitHub, so they grow without a new version of the app.

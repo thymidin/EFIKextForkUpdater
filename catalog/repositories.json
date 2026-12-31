@@ -93,6 +93,10 @@
       "original": "git.chefkiss.dev/AppleHax/NootedRed",
       "repositories": ["steve12311/NootedRed", "git.chefkiss.dev/AppleHax/NootedRed"]
     },
+    "NootRX": {
+      "original": "git.chefkiss.dev/AppleHax/NootRX",
+      "repositories": ["git.chefkiss.dev/AppleHax/NootRX"]
+    },
     "RadeonSensor": {
       "original": "aluveitie/RadeonSensor",
       "repositories": ["aluveitie/RadeonSensor"]
@@ -182,5 +186,34 @@
   },
   "companions": {
     "drogabox/ryzenstatus-utils": "/Applications/RyzenStatus.app"
-  }
+  },
+  "extra": [
+    "hoaug-tran/CirrusAudioFixup",
+    "qhuyduong/AMDMicrophone",
+    "labrouss/TGLDmic",
+    "CL0utM4N/FCHXHCIFix",
+    "CL0utM4N/CarrizoRed",
+    "CL0utM4N/KaberiRed",
+    "sgiammori/NootedGreen",
+    "medkintos/VPXFixUp",
+    "amane1234/WhateverGreen",
+    "trungkiengrxer/CASyncFix",
+    "RX4Darwin/AMDRadeonRDNA4.kext",
+    "b00t0x/WhateverXe",
+    "OverlordDev/ryzen-hypervisor.framework",
+    "laobamac/SimpleBCM",
+    "0xFireWolf/AppleBCMWLANCompanion",
+    "xnoah222/Realtek-AirPort-Family",
+    "xnoah222/Airport_RTW88",
+    "FranciumOS-org/Airport_RTW89",
+    "xnpty/RTLAirLink",
+    "laguillo/IntelBTUnified",
+    "Baio1977/RealtekCardReader",
+    "cholonam/Sinetek-rtsx",
+    "enigma131/Sinetek-rtsx",
+    "amane1234/VoodooI2C_APIC",
+    "hoaug-tran/ReYogaSMC",
+    "nullmoth/nvidia-macos-driver",
+    "AA-EION/RTL8723BE-macOS-WiFi"
+  ]
 }

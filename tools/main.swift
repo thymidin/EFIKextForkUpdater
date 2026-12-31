@@ -25,6 +25,11 @@ let catalog = Catalog.current
 for (kext, entry) in catalog.kexts { for repo in entry.repositories + [entry.original] { wanted[repo, default: []].insert(kext) } }
 for (product, repo) in catalog.dortania { wanted[repo, default: []].formUnion([product] + (catalog.bundled[product] ?? [])) }
 
+// Dépôts à explorer : tout ce qu'ils publient, sauf les copies de kexts qui ont déjà un dépôt d'origine ailleurs.
+let owned = Set(catalog.kexts.keys).union(catalog.dortania.keys).union(catalog.bundled.values.joined())
+let explored = Set((catalog.extra ?? []).filter { wanted[$0] == nil })
+for repo in explored { wanted[repo] = []; limits[repo] = 15 }
+
 var searched = Set<String>()
 for kext in (Array(catalog.kexts.keys) + Array(catalog.dortania.keys)).sorted() {
     guard let original = Known.original(of: kext), searched.insert(kext).inserted else { continue }
@@ -63,6 +68,18 @@ if let history = try? await Downloader.get(Dortania.historyAddress) {
         }
     }
 }
+// OpenCore lui-même : ses releases et ses derniers builds.
+let openCore = "acidanthera/OpenCorePkg"
+if let list = try? await Downloader.releases(Source(repo: openCore, kexts: []), count: 20) {
+    for release in list { for asset in release.assets where Pick.isKextZip(asset.name) && !seen.contains(key(asset)) {
+        jobs.append(Job(asset: asset, repo: openCore, tag: release.tag_name, channel: .release, date: String((release.published_at ?? "").prefix(10)), kexts: ["OpenCore"]))
+    } }
+}
+if let history = try? await Downloader.get(Dortania.historyAddress) {
+    for offer in Dortania.history(history, product: "OpenCorePkg", version: nil).prefix(40) { for asset in offer.assets where !seen.contains(key(asset)) {
+        jobs.append(Job(asset: asset, repo: openCore, tag: offer.tag, channel: .build, date: offer.date, kexts: ["OpenCore"]))
+    } }
+}
 // Une pre-release devenue release garde son fichier.
 for (digest, builds) in index.builds {
     index.builds[digest] = builds.map { var b = $0; if b.c != .build, let c = channels[b.r + " " + b.t] { b.c = c }; return b }
@@ -81,7 +98,15 @@ func examine(_ job: Job) async -> Result {
         try files.createDirectory(at: folder, withIntermediateDirectories: true)
         try data.write(to: zip)
         try unzip(zip, to: folder)
-        return Result(job: job, found: try Downloader.kexts(in: folder).filter { job.kexts.contains($0.executable) }.map { ($0.executable, try $0.digest()) })
+        if job.repo == openCore {
+            let program = folder.appendingPathComponent("X64/EFI/OC/OpenCore.efi")
+            return Result(job: job, found: files.fileExists(atPath: program.path) ? [("OpenCore", try sha256(program))] : [])
+        }
+        return Result(job: job, found: try Downloader.kexts(in: folder).filter { kext in
+            if job.kexts.contains(kext.executable) { return true }
+            guard explored.contains(job.repo) else { return false }
+            return !owned.contains(kext.executable) || job.repo.lowercased().contains(kext.executable.lowercased())
+        }.map { ($0.executable, try $0.digest()) })
     } catch { return Result(job: job, found: []) }
 }
 
