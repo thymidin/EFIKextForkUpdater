@@ -6,6 +6,7 @@ A menu bar app for OpenCore hackintoshes. It updates the kexts in your EFI: the 
 - **Forks**: detected by comparing your kext with the published ones, then marked “to confirm”. The channel and the variant are suggested too.
 - **Any other kext**: paste a repository link (GitHub, Forgejo or Gitea). The app opens its zips, recognizes the kexts you have and picks the build for your macOS.
 - **Variant**: Release, Research Release or Debug, when published.
+- **EFI partition**: mount, open and unmount it from the window or the menu bar.
 
 ## Install
 

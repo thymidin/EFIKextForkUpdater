@@ -2,6 +2,8 @@
 # Seule partie de EFIKextForkUpdater lancée en administrateur. Ne modifie jamais config.plist.
 #   scan    <sortie> <partition|auto> <uid>     lit l'EFI
 #   install <nouveaux> <partition> <sauvegarde> <uid> <lecture>   remplace des kexts déjà présents
+#   mount   <partition|auto>     monte l'EFI et la laisse montée
+#   unmount <partition>          la démonte
 set -eu
 export LC_ALL=C COPYFILE_DISABLE=1
 OC_GUID=4D1FDA02-38C7-4A6A-9CC6-4BCCA8B30102
@@ -67,6 +69,20 @@ rollback() {
 }
 
 case "${1:-}" in
+mount)
+    WANT="$2"
+    # Les numéros de disque changent d'un démarrage à l'autre : une partition sans OpenCore est cherchée de nouveau.
+    if [ "$WANT" = auto ] || ! attach "$WANT" || ! has_oc; then
+        detach
+        WANT="$(find_part)"
+        attach "$WANT" || die "Impossible de monter $WANT.|Could not mount $WANT."
+    fi
+    echo "PART=$PART"
+    ;;
+unmount)
+    diskutil unmount "$2" >/dev/null 2>&1 ||
+        die "L'EFI est utilisée : ferme les fichiers et les fenêtres ouverts dessus, puis réessaie.|The EFI is in use: close its files and windows, then try again."
+    ;;
 scan)
     OUT="$2"; WANT="$3"; OWNER="$4"
     if [ "$WANT" = auto ]; then WANT="$(find_part)"; fi
@@ -130,5 +146,5 @@ install)
     SWAPPED=""
     echo "PART=$PART"
     ;;
-*) die "usage: efi.sh scan|install" ;;
+*) die "usage: efi.sh scan|install|mount|unmount" ;;
 esac

@@ -17,6 +17,25 @@ struct MainView: View {
                               systemImage: "arrow.clockwise.circle.fill").foregroundStyle(.orange)
                     }
                 }
+                Section {
+                    HStack {
+                        Label {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(L("Partition EFI", "EFI partition"))
+                                Text(model.efiMount.map { L("Montée dans \($0)", "Mounted at \($0)") } ?? L("Démontée", "Not mounted"))
+                                    .font(.caption).foregroundStyle(.secondary)
+                            }
+                        } icon: { Image(systemName: model.efiMount == nil ? "externaldrive" : "externaldrive.fill") }
+                        Spacer()
+                        if model.efiMount == nil {
+                            Button(L("Monter…", "Mount…")) { Task { await model.mountEFI() } }
+                        } else {
+                            Button(L("Ouvrir", "Open")) { model.openEFI() }
+                            Button(L("Démonter", "Unmount")) { Task { await model.unmountEFI() } }
+                        }
+                    }
+                    .disabled(model.busy != nil)
+                }
                 if !model.hasRead {
                     Section {
                         VStack(alignment: .leading, spacing: 10) {
@@ -106,7 +125,7 @@ struct MainView: View {
         .confirmationDialog(L("Plusieurs partitions EFI ont OpenCore. Laquelle démarre ce Mac ?",
                               "Several EFI partitions have OpenCore. Which one boots this Mac?"),
                             isPresented: Binding(get: { !model.choices.isEmpty }, set: { if !$0 { model.choices = [] } })) {
-            ForEach(model.choices, id: \.self) { disk in Button(disk) { Task { await model.readEFI(from: disk) } } }
+            ForEach(model.choices, id: \.self) { disk in Button(disk) { Task { await model.choosePartition(disk) } } }
         }
         .confirmationDialog(goingBack ? L("Revenir à une version plus ancienne ?", "Go back to an older version?")
                                       : L("Remplacer ces kexts dans l'EFI ?", "Replace these kexts in the EFI?"),

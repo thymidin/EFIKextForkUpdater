@@ -62,6 +62,9 @@ final class Model: ObservableObject {
     @Published private(set) var lastCheck: Date?
     @Published var message: String?
     @Published var choices: [String] = []
+    /// Dossier où l'EFI est montée, s'il y en a un.
+    @Published private(set) var efiMount: String?
+    private var choosingToMount = false
     @Published var restartNeeded = false
     @Published private(set) var newVersion: Release?
 
@@ -142,6 +145,7 @@ final class Model: ObservableObject {
             busy = nil
             let text = error.localizedDescription
             if let range = text.range(of: "CHOIX:") {
+                choosingToMount = false
                 choices = text[range.upperBound...].split(whereSeparator: \.isWhitespace).map(String.init).filter { $0.hasPrefix("disk") }
             } else if chosen == nil, partition != nil, !(error is CancellationError) {
                 partition = nil  // Les numéros de disque changent d'un démarrage à l'autre.
@@ -150,6 +154,61 @@ final class Model: ObservableObject {
                 show(error)
             }
         }
+    }
+
+    // MARK: Monter et démonter l'EFI
+
+    /// Relu à chaque montage ou démontage, même fait ailleurs que dans l'appli.
+    func refreshMount() async {
+        guard let partition else { efiMount = nil; return }
+        let info = await Task.detached { (try? launch("/usr/sbin/diskutil", ["info", partition])) ?? "" }.value
+        efiMount = efiMountPoint(info)
+    }
+
+    func mountEFI(from chosen: String? = nil) async {
+        guard busy == nil else { return }
+        busy = L("Montage de l'EFI…", "Mounting the EFI…")
+        defer { busy = nil }
+        do {
+            let text = try await Root.run(["mount", chosen ?? partition ?? "auto"],
+                                          reason: L("EFIKextForkUpdater veut monter ta partition EFI.", "EFIKextForkUpdater wants to mount your EFI partition."))
+            partition = Root.value("PART", in: text)
+            await refreshMount()
+            openEFI()
+        } catch {
+            let text = error.localizedDescription
+            if let range = text.range(of: "CHOIX:") {
+                choosingToMount = true
+                choices = text[range.upperBound...].split(whereSeparator: \.isWhitespace).map(String.init).filter { $0.hasPrefix("disk") }
+            } else { show(error) }
+        }
+    }
+
+    func unmountEFI() async {
+        guard busy == nil, let partition else { return }
+        busy = L("Démontage de l'EFI…", "Unmounting the EFI…")
+        defer { busy = nil }
+        do {
+            // Souvent possible sans mot de passe.
+            let done = await Task.detached { (try? launch("/usr/sbin/diskutil", ["unmount", partition])) != nil }.value
+            if !done {
+                _ = try await Root.run(["unmount", partition],
+                                       reason: L("EFIKextForkUpdater veut démonter ta partition EFI.", "EFIKextForkUpdater wants to unmount your EFI partition."))
+            }
+        } catch { show(error) }
+        await refreshMount()
+    }
+
+    func openEFI() {
+        guard let efiMount else { return }
+        NSWorkspace.shared.open(URL(fileURLWithPath: efiMount))
+    }
+
+    /// Réponse à « laquelle démarre ce Mac ? ».
+    func choosePartition(_ disk: String) async {
+        let mounting = choosingToMount
+        choosingToMount = false
+        if mounting { await mountEFI(from: disk) } else { await readEFI(from: disk) }
     }
 
     // MARK: Vérification

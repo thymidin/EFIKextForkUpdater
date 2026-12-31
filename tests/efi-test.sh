@@ -68,4 +68,11 @@ ok "EFI pleine : refus sans rien toucher" '! bash "$S" install "$NEWK" disk0s1 "
 rm "$T/bin/df"
 echo x >> "$KX/NootedRed.kext/Contents/Info.plist"
 ok "kext modifié à la main : refus" '! bash "$S" install "$NEWK" disk0s1 "$T/sauv5" "$U" "$T/lu/kexts" 2>"$T/err" && grep -q "NootedRed.kext a changé" "$T/err"'
+rm -f "$T"/*.on; rm -rf "$T/disk1s1/EFI/OC"
+ok "monter : partition trouvée et laissée montée" '[ "$(bash "$S" mount auto)" = PART=disk0s1 ] && [ -f "$T/disk0s1.on" ]'
+ok "monter deux fois : sans effet" '[ "$(bash "$S" mount disk0s1)" = PART=disk0s1 ] && [ -f "$T/disk0s1.on" ]'
+bash "$S" scan "$T/lu6" disk0s1 "$U" >/dev/null
+ok "lire l'EFI ne démonte pas celle de l'utilisateur" '[ -f "$T/disk0s1.on" ]'
+ok "démonter" 'bash "$S" unmount disk0s1 && [ ! -f "$T/disk0s1.on" ]'
+ok "numéro de disque périmé : retrouvée" '[ "$(bash "$S" mount disk1s1)" = PART=disk0s1 ] && [ ! -f "$T/disk1s1.on" ]'
 exit $bad

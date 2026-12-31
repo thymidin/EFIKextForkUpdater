@@ -129,6 +129,8 @@ check(newRed.likeness(to: newRed) == 1 && newRed.likeness(to: efi("NootedRed.kex
 
 check(Pick.label("v1.0.0-pre-release.4", version: "1.0.0") == "pre-release.4" && Pick.label("v1.98.0", version: "3.52.1") == "v1.98.0"
       && Pick.label("1.7.3", version: "1.7.3") == "1.7.3" && Pick.label("v1.0.0.5", version: "1.0.0") == "v1.0.0.5", "noms de build")
+check(efiMountPoint("   Partition Type:            EFI\n   Mounted:  Yes\n   Mount Point:               /Volumes/EFI 1\n") == "/Volumes/EFI 1"
+      && efiMountPoint("   Partition Type:  EFI\n   Mounted:   No\n") == nil && efiMountPoint("   Partition Type:  Apple_APFS\n   Mount Point:  /Volumes/X\n") == nil, "EFI montée ou non")
 let atom = "<feed><entry><id>x</id><updated>2026-01-02</updated><link rel=\"alternate\" href=\"https://github.com/a/b/releases/tag/v1%2B2\"/><content type=\"html\">&lt;h3&gt;New&lt;/h3&gt;\n&lt;ul&gt;\n&lt;li&gt;&lt;code&gt;-arg&lt;/code&gt; a &amp;amp; b&lt;/li&gt;\n&lt;/ul&gt;</content></entry></feed>"
 check(Web.parse(atom).first?.tag == "v1+2" && Web.text(Web.parse(atom)[0].html) == "# New\n\n- `-arg` a & b", "flux Atom \(Web.text(Web.parse(atom)[0].html).debugDescription)")
 

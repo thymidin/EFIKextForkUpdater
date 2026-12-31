@@ -16,10 +16,12 @@ enum Main {
 }
 
 @MainActor
-final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUserNotificationCenterDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDelegate, UNUserNotificationCenterDelegate {
     private let model = Model.shared
     private var item: NSStatusItem!
     private var window: NSWindow?
+    private let mountItem = NSMenuItem(title: "", action: #selector(toggleEFI), keyEquivalent: "")
+    private let openItem = NSMenuItem(title: L("Ouvrir l'EFI dans le Finder", "Open the EFI in Finder"), action: #selector(openEFI), keyEquivalent: "")
     private var timer: Timer?
     private var watching: AnyCancellable?
 
@@ -30,6 +32,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUs
         menu.addItem(withTitle: L("Ouvrir EFIKextForkUpdater", "Open EFIKextForkUpdater"), action: #selector(showWindow), keyEquivalent: "").target = self
         menu.addItem(withTitle: L("Vérifier maintenant", "Check Now"), action: #selector(checkNow), keyEquivalent: "").target = self
         menu.addItem(.separator())
+        mountItem.target = self
+        openItem.target = self
+        menu.addItem(mountItem)
+        menu.addItem(openItem)
+        menu.autoenablesItems = false
+        menu.delegate = self
+        menu.addItem(.separator())
         menu.addItem(withTitle: L("Quitter", "Quit"), action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         item.menu = menu
         NSApp.mainMenu = editMenu()
@@ -38,6 +47,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUs
         watching = model.objectWillChange.receive(on: DispatchQueue.main).sink { [weak self] _ in
             MainActor.assumeIsolated { self?.showCount() }
         }
+        for name in [NSWorkspace.didMountNotification, NSWorkspace.didUnmountNotification] {
+            NSWorkspace.shared.notificationCenter.addObserver(forName: name, object: nil, queue: .main) { _ in
+                Task { @MainActor in await Model.shared.refreshMount() }
+            }
+        }
+        Task { await model.refreshMount() }
         let event = NSAppleEventManager.shared().currentAppleEvent
         let atLogin = event?.eventID == AEEventID(kAEOpenApplication)
             && event?.paramDescriptor(forKeyword: AEKeyword(keyAEPropData))?.enumCodeValue == OSType(keyAELaunchedAsLogInItem)
@@ -72,6 +87,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUs
         main.addItem(editItem)
         return main
     }
+
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        mountItem.title = model.efiMount == nil ? L("Monter l'EFI…", "Mount the EFI…") : L("Démonter l'EFI", "Unmount the EFI")
+        mountItem.isEnabled = model.busy == nil
+        openItem.isHidden = model.efiMount == nil
+    }
+
+    @objc private func toggleEFI() {
+        Task {
+            if model.efiMount == nil { await model.mountEFI() } else { await model.unmountEFI() }
+            if model.message != nil || !model.choices.isEmpty { showWindow() }
+        }
+    }
+
+    @objc private func openEFI() { model.openEFI() }
 
     @objc private func checkNow() {
         showWindow()

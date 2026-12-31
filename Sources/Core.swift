@@ -473,6 +473,16 @@ func unzip(_ zip: URL, to folder: URL) throws {
     #endif
 }
 
+/// Où une partition EFI est montée. Une autre partition qui aurait pris son numéro ne compte pas.
+func efiMountPoint(_ info: String) -> String? {
+    func value(_ key: String) -> String? {
+        info.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }.first { $0.hasPrefix(key + ":") }
+            .map { $0.dropFirst(key.count + 1).trimmingCharacters(in: .whitespaces) }
+    }
+    guard value("Partition Type") == "EFI", let point = value("Mount Point"), point.hasPrefix("/") else { return nil }
+    return point
+}
+
 // MARK: - Téléchargement
 
 struct Downloader {
