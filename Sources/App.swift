@@ -56,12 +56,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         let event = NSAppleEventManager.shared().currentAppleEvent
         let atLogin = event?.eventID == AEEventID(kAEOpenApplication)
             && event?.paramDescriptor(forKeyword: AEKeyword(keyAEPropData))?.enumCodeValue == OSType(keyAELaunchedAsLogInItem)
-        if !atLogin { showWindow() }
+        // Relancée après s'être mise à jour seule : pas de fenêtre.
+        let quietly = CommandLine.arguments.contains("--quietly")
+        if !atLogin && !quietly { showWindow() }
 
         timer = Timer.scheduledTimer(withTimeInterval: 6 * 3600, repeats: true) { _ in
             Task { @MainActor in await Model.shared.check(notify: true) }
         }
-        Task { await model.check(notify: atLogin) }
+        Task { await model.check(notify: atLogin || quietly) }
     }
 
     private func showCount() {
@@ -119,12 +121,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
             new.center()
             window = new
         }
+        model.windowIsOpen = true
         NSApp.setActivationPolicy(.regular)
         window?.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
     }
 
-    func windowWillClose(_ notification: Notification) { NSApp.setActivationPolicy(.accessory) }
+    func windowWillClose(_ notification: Notification) {
+        NSApp.setActivationPolicy(.accessory)
+        model.windowIsOpen = false
+        Task { await model.autoUpdateSelf() }
+    }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool { showWindow(); return true }
 

@@ -25,6 +25,8 @@ jobs:
           "$RUNNER_TEMP/tests" "$RUNNER_TEMP/ninkear/EFI/OC" "$RUNNER_TEMP/cache"
       - name: EFI script, simulated disks
         run: bash tests/efi-test.sh "$RUNNER_TEMP/ninkear" "$RUNNER_TEMP/cache/stage"
+      - name: App update
+        run: bash tests/update-test.sh
 
   opens:
     runs-on: macos-26-intel

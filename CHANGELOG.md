@@ -21,4 +21,5 @@ All notable changes to EFIKextForkUpdater. Each release's notes on GitHub are ta
 - Check the kexts you want, and update only those.
 - Lists the known repositories of each kext, forks included, and searches GitHub for more.
 - Mounts, opens and unmounts the EFI partition, from the window or the menu bar.
+- Updates itself while its window is closed, after checking the file. This can be turned off.
 - Works within GitHub's hourly limit: asks the API only when a repository has published something, and reads the website when the API refuses.

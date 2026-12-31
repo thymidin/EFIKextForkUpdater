@@ -258,6 +258,7 @@ final class Model: ObservableObject {
         lastCheck = Date()
         defaults.set(lastCheck, forKey: "lastCheck")
         newVersion = await SelfUpdate.available(loader)
+        defer { Task { await autoUpdateSelf() } }
         let fresh = updates.filter { !wasAnnounced($0) }
         if notify, !fresh.isEmpty { announce(fresh) }
     }
@@ -638,10 +639,40 @@ final class Model: ObservableObject {
         }
     }
 
+    /// Vrai au départ : l'appli se met à jour seule, sa fenêtre fermée.
+    var updatesItself: Bool {
+        get { defaults.object(forKey: "updatesItself") as? Bool ?? true }
+        set {
+            objectWillChange.send()
+            defaults.set(newValue, forKey: "updatesItself")
+            if newValue { Task { await autoUpdateSelf() } }
+        }
+    }
+    /// Renseigné par la fenêtre : on ne ferme pas l'appli sous les yeux de l'utilisateur.
+    var windowIsOpen = false
+
+    /// Recherche demandée par l'utilisateur.
+    func checkSelf() async {
+        guard busy == nil else { return }
+        busy = L("Recherche d'une mise à jour de l'appli…", "Looking for an app update…")
+        newVersion = await SelfUpdate.available(loader)
+        busy = nil
+        if newVersion == nil { message = L("Tu as la dernière version publiée (\(SelfUpdate.version)).", "You have the latest published version (\(SelfUpdate.version)).") }
+    }
+
     func updateSelf() async {
         guard busy == nil, let newVersion else { return }
         busy = L("Mise à jour de l'appli…", "Updating the app…")
-        do { try await SelfUpdate.install(newVersion) } catch { busy = nil; show(error) }
+        do { try await SelfUpdate.install(newVersion, quietly: false) } catch { busy = nil; show(error) }
+    }
+
+    /// Une version qui n'a pas pu être installée n'est pas retentée seule : le bouton reste là.
+    func autoUpdateSelf() async {
+        guard updatesItself, !windowIsOpen, busy == nil, !isWriting, let newVersion,
+              defaults.string(forKey: "triedVersion") != newVersion.tag_name else { return }
+        defaults.set(newVersion.tag_name, forKey: "triedVersion")
+        busy = L("Mise à jour de l'appli…", "Updating the app…")
+        do { try await SelfUpdate.install(newVersion, quietly: true) } catch { busy = nil }
     }
 
     private func wasAnnounced(_ row: Row) -> Bool { defaults.string(forKey: "announced " + row.id) == row.offer?.tag }
@@ -712,7 +743,7 @@ enum SelfUpdate {
         return release
     }
 
-    static func install(_ release: Release) async throws {
+    static func install(_ release: Release, quietly: Bool) async throws {
         let damaged = Problem(L("Le fichier de mise à jour est incomplet ou abîmé.", "The update file is incomplete or damaged."))
         guard let asset = release.assets.first(where: { $0.name == "EFIKextForkUpdater.zip" }),
               let digest = asset.digest, digest.hasPrefix("sha256:") else { throw damaged }
@@ -731,7 +762,7 @@ enum SelfUpdate {
         try launch("/usr/bin/codesign", ["--verify", "--strict", new.path])
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/bin/sh")
-        process.arguments = ["-c", Embedded.update, "update.sh", String(getpid()), current.path, new.path]
+        process.arguments = ["-c", Embedded.update, "update.sh", String(getpid()), current.path, new.path, quietly ? "quietly" : ""]
         try process.run()
         await MainActor.run { NSApp.terminate(nil) }
     }

@@ -138,6 +138,7 @@ These are recognized on their own, with their original author, their forks and t
 - Kexts from the same repository are updated together. You can leave any kext out, such as one you patched yourself.
 - It never installs an older version unless you ask for it.
 - Folder names such as `BTLEAdvFixup-Tahoe.kext` are kept, and each one gets the build for its macOS.
+- The app updates itself from this repository's releases while its window is closed, then comes back in the menu bar. You can turn this off in Settings.
 - `config.plist` is never changed: boot-args, load order and `MinKernel`/`MaxKernel` stay as they are. The app lists the boot-args that the release notes mention; adding them is up to you.
 - It refuses to install when OpenCore Vault is on, when a kext needs a newer Lilu, or when its layout no longer matches `config.plist`.
 

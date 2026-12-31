@@ -106,9 +106,13 @@ struct MainView: View {
                         }
                     }
                     Button(L("Ajouter un dépôt…", "Add a repository…")) { adding = true }.disabled(!model.hasRead)
-                    if let new = model.newVersion {
-                        Button(L("Installer EFIKextForkUpdater \(new.tag_name)", "Install EFIKextForkUpdater \(new.tag_name)")) {
-                            Task { await model.updateSelf() }
+                    Toggle(L("Mettre l'appli à jour automatiquement", "Update the app automatically"),
+                           isOn: Binding(get: { model.updatesItself }, set: { model.updatesItself = $0 }))
+                    LabeledContent("EFIKextForkUpdater \(SelfUpdate.version)") {
+                        if let new = model.newVersion {
+                            Button(L("Installer la \(new.tag_name)", "Install \(new.tag_name)")) { Task { await model.updateSelf() } }.buttonStyle(.borderedProminent)
+                        } else {
+                            Button(L("Rechercher une mise à jour", "Check for updates")) { Task { await model.checkSelf() } }
                         }
                     }
                 }

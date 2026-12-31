@@ -1,6 +1,6 @@
 #!/bin/sh
 # Remplace l'appli par la nouvelle version une fois qu'elle a quitté.
-#   update.sh <processus> <appli installée> <nouvelle appli>
+#   update.sh <processus> <appli installée> <nouvelle appli> [quietly]
 app="$2"; new="$3"; program=Contents/MacOS/EFIKextForkUpdater
 [ -d "$app" ] && [ -d "$new" ] || exit 1
 tries=0
@@ -15,4 +15,4 @@ if "$new/$program" --version </dev/null >/dev/null 2>&1; then
         if mv "$new" "$app"; then rm -rf "${app:?}.old"; else mv "$app.old" "$app"; fi
     fi
 fi
-open "$app"
+if [ "${4:-}" = quietly ]; then open -g "$app" --args --quietly; else open "$app"; fi
