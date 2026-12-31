@@ -1,0 +1,190 @@
+{
+  "format": 1,
+  "kexts": {
+    "AirportItlwm": {
+      "original": "OpenIntelWireless/itlwm",
+      "repositories": ["OpenIntelWireless/itlwm", "Ersiter/Eric-AirportItlwm", "jzrodriguez98/itlwm", "kgp-macPro/AirportItlwm-Tahoe", "laobamac/itlwm", "DexterSLamb/itlwm", "Lorys89/itlwm", "usr-sse2/itlwm"]
+    },
+    "AlpsHID": {
+      "original": "blankmac/AlpsHID",
+      "repositories": ["blankmac/AlpsHID"]
+    },
+    "AMDCCDScheduler": {
+      "original": "DrogaBox/ryzenstatus-utils",
+      "repositories": ["DrogaBox/ryzenstatus-utils"]
+    },
+    "AMDHV": {
+      "original": "nofendian17/amdhv",
+      "repositories": ["nofendian17/amdhv"]
+    },
+    "AMDRyzenCPUPowerManagement": {
+      "original": "trulyspinach/SMCAMDProcessor",
+      "repositories": ["DrogaBox/ryzenstatus-utils", "trulyspinach/SMCAMDProcessor", "DrogaBox/SMCAMDProcessor-personal"]
+    },
+    "AppleIGC": {
+      "original": "SongXiaoXi/AppleIGC",
+      "repositories": ["SongXiaoXi/AppleIGC", "dr0pmead/AppleIGC"]
+    },
+    "AsusSMC": {
+      "original": "hieplpvip/AsusSMC",
+      "repositories": ["hieplpvip/AsusSMC"]
+    },
+    "AtherosE2200Ethernet": {
+      "original": "Mieze/AtherosE2200Ethernet",
+      "repositories": ["Mieze/AtherosE2200Ethernet"]
+    },
+    "BlueToolFixup": {
+      "original": "acidanthera/BrcmPatchRAM",
+      "repositories": ["hexxyan/BlueToolFixup-FixA2DP", "Ersiter/Eric-BlueToolFixup", "enigma131/BrcmPatchRAM"]
+    },
+    "BTLEAdvFixup": {
+      "original": "retropineaple/ForbiddenItlwm",
+      "repositories": ["retropineaple/ForbiddenItlwm", "dfdfwff/ForbiddenItlwm-Sequoia-AX210"]
+    },
+    "FeatureUnlock": {
+      "original": "acidanthera/FeatureUnlock",
+      "repositories": ["kgp-macPro/FeatureUnlock-Tahoe"]
+    },
+    "ForbiddenItlwm": {
+      "original": "retropineaple/ForbiddenItlwm",
+      "repositories": ["retropineaple/ForbiddenItlwm", "dfdfwff/ForbiddenItlwm-Sequoia-AX210"]
+    },
+    "ForgedInvariant": {
+      "original": "git.chefkiss.dev/AppleHax/ForgedInvariant",
+      "repositories": ["git.chefkiss.dev/AppleHax/ForgedInvariant", "hoaug-tran/ForgedInvariant"]
+    },
+    "GPUSensors": {
+      "original": "DrogaBox/ryzenstatus-utils",
+      "repositories": ["DrogaBox/ryzenstatus-utils"]
+    },
+    "iBridged": {
+      "original": "Carnations-Botanica/iBridged",
+      "repositories": ["Carnations-Botanica/iBridged"]
+    },
+    "Innie": {
+      "original": "cdf/Innie",
+      "repositories": ["cdf/Innie"]
+    },
+    "IntelBluetoothFirmware": {
+      "original": "OpenIntelWireless/IntelBluetoothFirmware",
+      "repositories": ["lshbluesky/IntelBluetoothFirmware"]
+    },
+    "IntelBTPatcher": {
+      "original": "OpenIntelWireless/IntelBluetoothFirmware",
+      "repositories": ["lshbluesky/IntelBluetoothFirmware"]
+    },
+    "IntelLucy": {
+      "original": "Mieze/IntelLucy",
+      "repositories": ["Mieze/IntelLucy"]
+    },
+    "IntelMausiEthernet": {
+      "original": "Mieze/IntelMausiEthernet",
+      "repositories": ["Mieze/IntelMausiEthernet", "CloverHackyColor/IntelMausiEthernet"]
+    },
+    "itlwm": {
+      "original": "OpenIntelWireless/itlwm",
+      "repositories": ["OpenIntelWireless/itlwm", "jzrodriguez98/itlwm", "Lorys89/itlwm"]
+    },
+    "LucyRTL8125Ethernet": {
+      "original": "Mieze/LucyRTL8125Ethernet",
+      "repositories": ["Mieze/LucyRTL8125Ethernet"]
+    },
+    "NootedRed": {
+      "original": "git.chefkiss.dev/AppleHax/NootedRed",
+      "repositories": ["steve12311/NootedRed", "git.chefkiss.dev/AppleHax/NootedRed"]
+    },
+    "NootRX": {
+      "original": "git.chefkiss.dev/AppleHax/NootRX",
+      "repositories": []
+    },
+    "RadeonSensor": {
+      "original": "aluveitie/RadeonSensor",
+      "repositories": ["aluveitie/RadeonSensor"]
+    },
+    "RealtekCardReader": {
+      "original": "0xFireWolf/RealtekCardReader",
+      "repositories": ["0xFireWolf/RealtekCardReader"]
+    },
+    "RealtekCardReaderFriend": {
+      "original": "0xFireWolf/RealtekCardReaderFriend",
+      "repositories": ["0xFireWolf/RealtekCardReaderFriend"]
+    },
+    "RealtekRTL8111": {
+      "original": "Mieze/RTL8111_driver_for_OS_X",
+      "repositories": ["Mieze/RTL8111_driver_for_OS_X"]
+    },
+    "SimpleHDA": {
+      "original": "laobamac/SimpleHDA",
+      "repositories": ["laobamac/SimpleHDA"]
+    },
+    "SMCAMDProcessor": {
+      "original": "trulyspinach/SMCAMDProcessor",
+      "repositories": ["DrogaBox/ryzenstatus-utils", "trulyspinach/SMCAMDProcessor", "DrogaBox/SMCAMDProcessor-personal"]
+    },
+    "SMCRadeonGPU": {
+      "original": "aluveitie/RadeonSensor",
+      "repositories": ["aluveitie/RadeonSensor"]
+    },
+    "USBToolBox": {
+      "original": "USBToolBox/kext",
+      "repositories": ["USBToolBox/kext"]
+    },
+    "WhateverGreen": {
+      "original": "acidanthera/WhateverGreen",
+      "repositories": ["lshbluesky/WhateverGreen", "miyatimusica/WhateverGreen-IceLake-HDMIB"]
+    },
+    "YogaSMC": {
+      "original": "zhen-zen/YogaSMC",
+      "repositories": ["zhen-zen/YogaSMC"]
+    }
+  },
+  "dortania": {
+    "AirportBrcmFixup": "acidanthera/AirportBrcmFixup",
+    "AppleALC": "acidanthera/AppleALC",
+    "BT4LEContinuityFixup": "acidanthera/BT4LEContinuityFixup",
+    "BrcmPatchRAM": "acidanthera/BrcmPatchRAM",
+    "BrightnessKeys": "acidanthera/BrightnessKeys",
+    "CPUFriend": "acidanthera/CPUFriend",
+    "CpuTopologySync": "acidanthera/CpuTopologySync",
+    "CpuTscSync": "acidanthera/CpuTscSync",
+    "CryptexFixup": "acidanthera/CryptexFixup",
+    "DebugEnhancer": "acidanthera/DebugEnhancer",
+    "ECEnabler": "1Revenger1/ECEnabler",
+    "EmeraldSDHC": "acidanthera/EmeraldSDHC",
+    "FeatureUnlock": "acidanthera/FeatureUnlock",
+    "HibernationFixup": "acidanthera/HibernationFixup",
+    "IntelBluetoothFirmware": "OpenIntelWireless/IntelBluetoothFirmware",
+    "IntelMausi": "acidanthera/IntelMausi",
+    "Lilu": "acidanthera/Lilu",
+    "MacHyperVSupport": "acidanthera/MacHyperVSupport",
+    "NVMeFix": "acidanthera/NVMeFix",
+    "NoTouchID": "al3xtjames/NoTouchID",
+    "RTCMemoryFixup": "acidanthera/RTCMemoryFixup",
+    "RealtekRTL8111": "Mieze/RTL8111_driver_for_OS_X",
+    "RestrictEvents": "acidanthera/RestrictEvents",
+    "SerialMouse": "Goldfish64/SerialMouse",
+    "UEFIGraphicsFB": "acidanthera/UEFIGraphicsFB",
+    "VirtualSMC": "acidanthera/VirtualSMC",
+    "VoodooI2C": "VoodooI2C/VoodooI2C",
+    "VoodooInput": "acidanthera/VoodooInput",
+    "VoodooPS2": "acidanthera/VoodooPS2",
+    "VoodooPS2-Alps": "1Revenger1/VoodooPS2-Alps",
+    "VoodooRMI": "VoodooSMBus/VoodooRMI",
+    "VoodooSMBus": "VoodooSMBus/VoodooSMBus",
+    "WhateverGreen": "acidanthera/WhateverGreen"
+  },
+  "bundled": {
+    "VirtualSMC": ["SMCBatteryManager", "SMCProcessor", "SMCSuperIO", "SMCLightSensor", "SMCDellSensors"],
+    "BrcmPatchRAM": ["BlueToolFixup", "BrcmBluetoothInjector", "BrcmFirmwareData", "BrcmFirmwareRepo", "BrcmNonPatchRAM", "BrcmNonPatchRAM2", "BrcmPatchRAM2", "BrcmPatchRAM3"],
+    "IntelBluetoothFirmware": ["IntelBTPatcher"],
+    "VoodooPS2": ["VoodooPS2Controller"],
+    "VoodooI2C": ["VoodooI2CHID", "VoodooI2CELAN", "VoodooI2CSynaptics", "VoodooI2CFTE", "VoodooI2CAtmelMXT"],
+    "VoodooRMI": ["RMISMBus", "RMII2C"]
+  },
+  "files": {
+    "drogabox/ryzenstatus-utils": ["ReleaseAssets/AMDRyzenCPUPowerManagement-Kexts.zip", "ReleaseAssets/AMDCCDScheduler-Kext.zip", "ReleaseAssets/GPU-Package.zip"]
+  },
+  "companions": {
+    "drogabox/ryzenstatus-utils": "/Applications/RyzenStatus.app"
+  }
+}

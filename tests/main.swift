@@ -9,31 +9,7 @@ func fails(_ name: String, _ body: () throws -> Void) {
     do { try body(); check(false, name) } catch { print("ok    \(name) -> \(error.localizedDescription)") }
 }
 
-if CommandLine.arguments[1] == "depots" {
-    // Chaque dépôt connu publie-t-il vraiment son kext ?
-    Downloader.token = ProcessInfo.processInfo.environment["GITHUB_TOKEN"]
-    let loader = Downloader(cache: URL(fileURLWithPath: CommandLine.arguments[2]))
-    var good: [String] = [], bad: [String] = []
-    for repo in Set(Known.table.values.joined()).sorted() {
-        let wanted = Known.table.filter { $0.value.contains(repo) }.map(\.key).sorted()
-        var found = Set<String>(), why = ""
-        for macOS in [26, 15, 14, 12] where found.isDisjoint(with: wanted) {
-            do {
-                var source = Source.parse(repo)!
-                let list = try await Downloader.releases(source)
-                let offer = try await Downloader.offer(Pick.release(list, channel: .pre), source: source)
-                source.variant = offer.variants.first ?? .release
-                found.formUnion(try await loader.contents(of: offer, source: source, installed: wanted, macOS: macOS))
-                why = "contient \(found.sorted())"
-            } catch { why = error.localizedDescription }
-        }
-        let missing = wanted.filter { !found.contains($0) }
-        if missing.isEmpty { good.append(repo) } else { bad.append("\(repo) \(missing) : \(why)") }
-    }
-    print("::notice::OK \(good.joined(separator: ", "))%0AKO " + bad.joined(separator: "%0AKO "))
-    exit(0)
-}
-
+Catalog.use(try Data(contentsOf: URL(fileURLWithPath: "catalog/repositories.json")))
 let oc = URL(fileURLWithPath: CommandLine.arguments[1]), cache = URL(fileURLWithPath: CommandLine.arguments[2])
 let config = try OCConfig(oc.appendingPathComponent("config.plist"))
 let kextsFolder = oc.appendingPathComponent("Kexts")
@@ -160,7 +136,14 @@ let liluDebug = await loader.origin(of: debugLilu, debug, in: [], builds: [catal
 check(liluDebug?.channel == .build && liluDebug?.variant == .debug, "Lilu Debug de Dortania reconnu")
 let past = Dortania.history(Data(#"{"Lilu":{"versions":[{"version":"1.7.3","commit":{"sha":"abcdef123","url":"https://github.com/a/b/commit/abcdef123"},"links":{"release":"https://x/L-RELEASE.zip"}},{"version":"1.7.2","commit":{"sha":"1","url":"https://github.com/a/b/commit/1"},"links":{}}]}}"#.utf8), product: "Lilu", version: "1.7.3")
 check(past.map(\.tag) == ["1.7.3 (abcdef1)"], "historique Dortania")
-check(Known.table.values.joined().allSatisfy { Source.parse($0) != nil }, "\(Set(Known.table.values.joined()).count) dépôts connus, liens valides")
+let everyRepo = Set(Catalog.current.kexts.values.flatMap { $0.repositories + [$0.original] } + Catalog.current.dortania.values)
+check(everyRepo.count > 60 && everyRepo.allSatisfy { Source.parse($0)?.name == $0 }, "\(everyRepo.count) dépôts dans la liste, liens valides")
+check(!Catalog.use(Data("{}".utf8)) && !Catalog.use(Data(#"{"format":2}"#.utf8)) && Known.original(of: "SMCBatteryManager") == "acidanthera/VirtualSMC", "liste abîmée ignorée")
+let same = try newRed.digest()
+func made(_ r: String, _ c: Channel, _ d: String) -> BuildIndex.Build { .init(k: "NootedRed", r: r, t: r, c: c, v: .debug, d: d) }
+let index = BuildIndex(builds: [same: [made("copieur/NootedRed", .release, "2026-01-01"), made("git.chefkiss.dev/AppleHax/NootedRed", .pre, "2026-02-01")]])
+check(index.origin(of: same, kext: "NootedRed")?.repo == "git.chefkiss.dev/AppleHax/NootedRed" && index.origin(of: same, kext: "Lilu") == nil, "index : l'original passe avant la copie")
+check(try newRed.digest() != efi("NootedRed.kext").digest() && efi("VoodooI2C.kext").digest().count == 64, "empreintes")
 let atom = "<feed><entry><id>x</id><updated>2026-01-02</updated><link rel=\"alternate\" href=\"https://github.com/a/b/releases/tag/v1%2B2\"/><content type=\"html\">&lt;h3&gt;New&lt;/h3&gt;\n&lt;ul&gt;\n&lt;li&gt;&lt;code&gt;-arg&lt;/code&gt; a &amp;amp; b&lt;/li&gt;\n&lt;/ul&gt;</content></entry></feed>"
 check(Web.parse(atom).first?.tag == "v1+2" && Web.text(Web.parse(atom)[0].html) == "# New\n\n- `-arg` a & b", "flux Atom \(Web.text(Web.parse(atom)[0].html).debugDescription)")
 
@@ -180,7 +163,7 @@ if let token = ProcessInfo.processInfo.environment["GITHUB_TOKEN"] {
                 _ = try await loader.kext(old.executable, of: official, in: offer, macOS: macOS)
             } catch { report.append("Release officielle \(old.executable) : \(error.localizedDescription) \(list.first?.assets.map(\.name) ?? [])") }
         } else {
-            source = await loader.detect(old, among: Known.repos(for: old.executable).compactMap(Source.parse), releases: Downloader.releases, macOS: macOS)?.source
+            source = await loader.detect(old, among: Known.repos(for: old.executable).compactMap(Source.parse), releases: { try await Downloader.releases($0) }, macOS: macOS)?.source
         }
         report.append(source.map { "\(old.bundle) -> \($0.name) \($0.channel) \($0.variant) \($0.reason ?? "")" } ?? "\(old.bundle) -> RIEN")
     }

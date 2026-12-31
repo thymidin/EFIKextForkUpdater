@@ -117,51 +117,74 @@ struct Offer: Codable, Equatable {
     var variants: [Variant] { Set(assets.map { Variant(fileName: $0.name) }).sorted() }
 }
 
-/// Dépôts connus pour les kexts absents de Dortania. Plusieurs auteurs publient parfois le même : l'appli compare.
-enum Known {
-    /// Du plus suivi au moins suivi. Pour un kext usuel, ce sont les variantes au dépôt officiel.
-    static let table: [String: [String]] = {
-        let ryzen = ["DrogaBox/ryzenstatus-utils", "trulyspinach/SMCAMDProcessor", "DrogaBox/SMCAMDProcessor-personal", "htmambo/SMCAMDProcessor"]
-        let forbidden = ["retropineaple/ForbiddenItlwm", "xSiwy/ForbiddenItlwm-AC8260", "dfdfwff/ForbiddenItlwm-Sequoia-AX210", "Linwayne04/ForbiddenItlwm-Monterey"]
-        let intelBluetooth = ["lshbluesky/IntelBluetoothFirmware", "Vinhts/IntelBluetoothFirmware"]
-        return [
-            // Graphismes
-            "NootedRed": ["steve12311/NootedRed", "git.chefkiss.dev/AppleHax/NootedRed", "xiaot-evo/NootedRed", "OscarrWu/NootedRed"],
-            "NootRX": ["git.chefkiss.dev/AppleHax/NootRX"],
-            "WhateverGreen": ["lshbluesky/WhateverGreen", "Carnations-Botanica/WhateverGreen", "joevt/WhateverGreen", "miyatimusica/WhateverGreen-IceLake-HDMIB"],
-            // Processeur et capteurs
-            "AMDRyzenCPUPowerManagement": ryzen, "SMCAMDProcessor": ryzen,
-            "AMDCCDScheduler": ["DrogaBox/ryzenstatus-utils"], "GPUSensors": ["DrogaBox/ryzenstatus-utils"],
-            "ForgedInvariant": ["git.chefkiss.dev/AppleHax/ForgedInvariant", "hoaug-tran/ForgedInvariant"],
-            "RadeonSensor": ["aluveitie/RadeonSensor"], "SMCRadeonGPU": ["aluveitie/RadeonSensor"],
-            "VirtualSMC": ["brkbrlz16/VirtualSMC"], "AsusSMC": ["hieplpvip/AsusSMC"], "YogaSMC": ["zhen-zen/YogaSMC"],
-            // Wi-Fi et Bluetooth
-            "ForbiddenItlwm": forbidden, "BTLEAdvFixup": forbidden,
-            "AirportItlwm": ["OpenIntelWireless/itlwm", "Ersiter/Eric-AirportItlwm", "jzrodriguez98/itlwm", "kgp-macPro/AirportItlwm-Tahoe",
-                             "laobamac/itlwm", "DexterSLamb/itlwm", "Lorys89/itlwm", "usr-sse2/itlwm"],
-            "itlwm": ["OpenIntelWireless/itlwm", "jzrodriguez98/itlwm", "laobamac/itlwm", "Lorys89/itlwm"],
-            "IntelBluetoothFirmware": intelBluetooth, "IntelBTPatcher": intelBluetooth,
-            "BlueToolFixup": ["hexxyan/BlueToolFixup-FixA2DP", "Ersiter/Eric-BlueToolFixup", "enigma131/BrcmPatchRAM"],
-            // Son
-            "SimpleHDA": ["laobamac/SimpleHDA"], "AppleALC": ["hoaug-tran/AppleALC", "lshbluesky/AppleALC"],
-            "VoodooHDA": ["CloverHackyColor/VoodooHDA", "chris1111/VoodooHDA-Tahoe"],
-            // Réseau
-            "RealtekRTL8111": ["Mieze/RTL8111_driver_for_OS_X"], "LucyRTL8125Ethernet": ["Mieze/LucyRTL8125Ethernet"],
-            "IntelMausiEthernet": ["Mieze/IntelMausiEthernet", "CloverHackyColor/IntelMausiEthernet"], "IntelLucy": ["Mieze/IntelLucy"],
-            "AtherosE2200Ethernet": ["Mieze/AtherosE2200Ethernet"], "AppleIGC": ["SongXiaoXi/AppleIGC", "dr0pmead/AppleIGC"],
-            // Pavés tactiles, lecteurs de cartes, système
-            "VoodooI2CHID": ["VoodooI2C/VoodooI2CHID"], "AlpsHID": ["blankmac/AlpsHID"],
-            "RealtekCardReader": ["0xFireWolf/RealtekCardReader"], "RealtekCardReaderFriend": ["0xFireWolf/RealtekCardReaderFriend"],
-            "USBToolBox": ["USBToolBox/kext"], "Innie": ["cdf/Innie"], "iBridged": ["Carnations-Botanica/iBridged"],
-            "FeatureUnlock": ["kgp-macPro/FeatureUnlock-Tahoe"], "AMDHV": ["nofendian17/amdhv"],
-        ]
-    }()
-    static func repos(for kext: String) -> [String] { table[kext] ?? [] }
-    /// Zips rangés dans le dépôt plutôt que dans les releases : évite de demander toute la liste des fichiers.
-    static let files = ["drogabox/ryzenstatus-utils": ["ReleaseAssets/AMDRyzenCPUPowerManagement-Kexts.zip", "ReleaseAssets/AMDCCDScheduler-Kext.zip",
-                                                       "ReleaseAssets/GPU-Package.zip"]]
+// MARK: - Liste des dépôts et index des builds
+
+/// catalog/repositories.json : relu sur GitHub par l'appli, pour s'enrichir sans nouvelle version.
+struct Catalog: Codable {
+    struct Entry: Codable { var original: String; var repositories: [String] }
+    var format = 1
+    /// Dépôt d'origine de chaque kext, puis tous ceux à proposer, du plus suivi au moins suivi.
+    var kexts: [String: Entry] = [:]
+    /// Kexts compilés par Dortania et leur dépôt officiel.
+    var dortania: [String: String] = [:]
+    /// Kexts livrés dans le zip d'un autre.
+    var bundled: [String: [String]] = [:]
+    /// Zips rangés dans le dépôt plutôt que dans les releases.
+    var files: [String: [String]] = [:]
     /// Applis à mettre à jour avant leurs kexts.
-    static let companions = ["drogabox/ryzenstatus-utils": "/Applications/RyzenStatus.app"]
+    var companions: [String: String] = [:]
+
+    nonisolated(unsafe) static var current = Catalog()
+    static let address = "https://raw.githubusercontent.com/thymidin/EFIKextForkUpdater/main/catalog/repositories.json"
+
+    /// Une liste abîmée ou d'un format à venir est ignorée.
+    @discardableResult
+    static func use(_ data: Data) -> Bool {
+        guard let new = try? JSONDecoder().decode(Catalog.self, from: data), new.format == 1, !new.kexts.isEmpty, !new.dortania.isEmpty else { return false }
+        current = new
+        return true
+    }
+}
+
+/// builds.json : à qui appartient chaque kext publié. Fabriqué chaque jour par GitHub Actions (tools/main.swift).
+struct BuildIndex: Codable {
+    struct Build: Codable, Equatable {
+        var k: String, r: String, t: String, c: Channel, v: Variant, d: String
+    }
+    var format = 1
+    /// Empreinte des programmes du kext -> builds qui le contiennent.
+    var builds: [String: [Build]] = [:]
+
+    nonisolated(unsafe) static var current = BuildIndex()
+    static let address = "https://raw.githubusercontent.com/thymidin/EFIKextForkUpdater/catalog/builds.json"
+
+    @discardableResult
+    static func use(_ data: Data) -> Bool {
+        guard let new = try? JSONDecoder().decode(BuildIndex.self, from: data), new.format == 1, !new.builds.isEmpty else { return false }
+        current = new
+        return true
+    }
+
+    /// Le même fichier est parfois repris ailleurs : le dépôt d'origine d'abord, puis une release, puis le plus ancien.
+    func origin(of digest: String, kext: String) -> Origin? {
+        let original = Known.original(of: kext)?.lowercased()
+        func rank(_ b: Build) -> (Int, Int, String) { (b.r.lowercased() == original ? 0 : 1, b.c == .release ? 0 : b.c == .build ? 1 : 2, b.d) }
+        return builds[digest]?.filter { $0.k == kext }.min { rank($0) < rank($1) }.map { Origin(tag: $0.t, channel: $0.c, variant: $0.v, repo: $0.r) }
+    }
+
+    /// Les dépôts où l'index a vraiment trouvé ce kext.
+    func repos(for kext: String) -> [String] {
+        Set(builds.values.joined().filter { $0.k == kext }.map(\.r)).sorted { $0.lowercased() < $1.lowercased() }
+    }
+}
+
+enum Known {
+    static func repos(for kext: String) -> [String] { Catalog.current.kexts[kext]?.repositories ?? [] }
+    static func original(of kext: String) -> String? {
+        Catalog.current.kexts[kext]?.original ?? Catalog.current.dortania[Dortania.product(of: kext)]
+    }
+    static var files: [String: [String]] { Catalog.current.files }
+    static var companions: [String: String] { Catalog.current.companions }
 }
 
 // MARK: - Catalogue de Dortania
@@ -170,53 +193,8 @@ struct Dortania {
     struct Product { var repo: String; var offer: Offer }
     var products: [String: Product] = [:]
 
-    /// Kexts livrés dans le zip d'un autre.
-    static let bundled = [
-        "VirtualSMC": ["SMCBatteryManager", "SMCProcessor", "SMCSuperIO", "SMCLightSensor", "SMCDellSensors"],
-        "BrcmPatchRAM": ["BlueToolFixup", "BrcmBluetoothInjector", "BrcmFirmwareData", "BrcmFirmwareRepo", "BrcmNonPatchRAM",
-                         "BrcmNonPatchRAM2", "BrcmPatchRAM2", "BrcmPatchRAM3"],
-        "IntelBluetoothFirmware": ["IntelBTPatcher"],
-        "VoodooPS2": ["VoodooPS2Controller"],
-        "VoodooI2C": ["VoodooI2CHID", "VoodooI2CELAN", "VoodooI2CSynaptics", "VoodooI2CFTE", "VoodooI2CAtmelMXT"],
-        "VoodooRMI": ["RMISMBus", "RMII2C"],
-    ]
-    /// Les kexts usuels et leur dépôt officiel : reconnus même sans réseau.
-    static let usual = [
-        "AirportBrcmFixup": "acidanthera/AirportBrcmFixup",
-        "AppleALC": "acidanthera/AppleALC",
-        "BT4LEContinuityFixup": "acidanthera/BT4LEContinuityFixup",
-        "BrcmPatchRAM": "acidanthera/BrcmPatchRAM",
-        "BrightnessKeys": "acidanthera/BrightnessKeys",
-        "CPUFriend": "acidanthera/CPUFriend",
-        "CpuTopologySync": "acidanthera/CpuTopologySync",
-        "CpuTscSync": "acidanthera/CpuTscSync",
-        "CryptexFixup": "acidanthera/CryptexFixup",
-        "DebugEnhancer": "acidanthera/DebugEnhancer",
-        "ECEnabler": "1Revenger1/ECEnabler",
-        "EmeraldSDHC": "acidanthera/EmeraldSDHC",
-        "FeatureUnlock": "acidanthera/FeatureUnlock",
-        "HibernationFixup": "acidanthera/HibernationFixup",
-        "IntelBluetoothFirmware": "OpenIntelWireless/IntelBluetoothFirmware",
-        "IntelMausi": "acidanthera/IntelMausi",
-        "Lilu": "acidanthera/Lilu",
-        "MacHyperVSupport": "acidanthera/MacHyperVSupport",
-        "NVMeFix": "acidanthera/NVMeFix",
-        "NoTouchID": "al3xtjames/NoTouchID",
-        "RTCMemoryFixup": "acidanthera/RTCMemoryFixup",
-        "RealtekRTL8111": "Mieze/RTL8111_driver_for_OS_X",
-        "RestrictEvents": "acidanthera/RestrictEvents",
-        "SerialMouse": "Goldfish64/SerialMouse",
-        "UEFIGraphicsFB": "acidanthera/UEFIGraphicsFB",
-        "VirtualSMC": "acidanthera/VirtualSMC",
-        "VoodooI2C": "VoodooI2C/VoodooI2C",
-        "VoodooInput": "acidanthera/VoodooInput",
-        "VoodooPS2": "acidanthera/VoodooPS2",
-        "VoodooPS2-Alps": "1Revenger1/VoodooPS2-Alps",
-        "VoodooRMI": "VoodooSMBus/VoodooRMI",
-        "VoodooSMBus": "VoodooSMBus/VoodooSMBus",
-        "WhateverGreen": "acidanthera/WhateverGreen",
-    ]
-    static func product(of kext: String) -> String { bundled.first { $0.value.contains(kext) }?.key ?? kext }
+    static var usual: [String: String] { Catalog.current.dortania }
+    static func product(of kext: String) -> String { Catalog.current.bundled.first { $0.value.contains(kext) }?.key ?? kext }
 
     init(_ data: Data) throws {
         guard let root = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
@@ -246,10 +224,10 @@ struct Dortania {
     }
 
     /// Les anciens builds d'un kext portant ce numéro, du plus récent au plus ancien.
-    static func history(_ data: Data, product: String, version: String) -> [Offer] {
+    static func history(_ data: Data, product: String, version: String?) -> [Offer] {
         let root = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
         let all = (root?[product] as? [String: Any])?["versions"] as? [[String: Any]] ?? []
-        return all.filter { $0["version"] as? String == version }.compactMap(offer)
+        return all.filter { version == nil || $0["version"] as? String == version }.compactMap(offer)
     }
     static let historyAddress = "https://raw.githubusercontent.com/dortania/build-repo/builds/config.json"
 
@@ -376,6 +354,18 @@ struct Kext {
         guard !paths.isEmpty else { return [] }
         let text = try launch("/usr/bin/shasum", ["-a", "256"] + paths.map { url.path + "/" + $0 })
         return zip(paths, text.split(whereSeparator: \.isNewline)).map { $0 + " " + $1.prefix(64) }
+    }
+}
+
+extension Kext {
+    /// La clé de ce kext dans l'index : l'empreinte de son programme, ou de tous s'il a des greffons.
+    func digest() throws -> String {
+        let all = try fingerprint()
+        guard all.count > 1 else { return String(all.first?.suffix(64) ?? "") }
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("efikext-" + UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: file) }
+        try Data(all.joined(separator: "\n").utf8).write(to: file)
+        return try sha256(file)
     }
 }
 
@@ -545,8 +535,8 @@ struct Downloader {
         }
     }
 
-    static func releases(_ source: Source) async throws -> [Release] {
-        let data = try await get(source.api + "/releases?per_page=15&limit=15")
+    static func releases(_ source: Source, count: Int = 15) async throws -> [Release] {
+        let data = try await get(source.api + "/releases?per_page=\(count)&limit=\(min(count, 50))")
         return try JSONDecoder().decode([Release].self, from: data)
     }
 
@@ -628,7 +618,7 @@ struct Downloader {
     }
 
     /// Télécharge, contrôle et décompresse un zip. Un zip déjà ouvert n'est pas repris.
-    private func open(_ asset: Asset, source: Source, offer: Offer) async throws -> URL {
+    func open(_ asset: Asset, source: Source, offer: Offer) async throws -> URL {
         let files = FileManager.default
         func safe(_ s: String) -> String { s.replacingOccurrences(of: "/", with: "_") }
         let folder = cache.appendingPathComponent(safe(source.id)).appendingPathComponent(safe(offer.tag)).appendingPathComponent(safe(asset.name))
@@ -729,6 +719,8 @@ struct Origin: Codable, Equatable {
     var tag: String
     var channel: Channel
     var variant: Variant
+    /// Rien : le dépôt suivi.
+    var repo: String?
 }
 
 struct Detection { var source: Source; var exact: Bool }

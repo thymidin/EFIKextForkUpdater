@@ -112,6 +112,8 @@ final class Model: ObservableObject {
         try? files.createDirectory(at: support, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         lastCheck = defaults.object(forKey: "lastCheck") as? Date
         rows = sources.map { Row(source: $0) }
+        Catalog.use(Data(Embedded.repositories.utf8))
+        for (file, use) in lists { if let data = try? Data(contentsOf: support.appendingPathComponent(file.name)) { _ = use(data) } }
         readSnapshotDate()
         loadBackups()
         findOrphans()
@@ -126,6 +128,23 @@ final class Model: ObservableObject {
         guard defaults.integer(forKey: "snapshotFormat") == 2 else { efiRead = nil; return }
         let config = snapshot.appendingPathComponent("config.plist").path
         efiRead = (try? files.attributesOfItem(atPath: config))?[.modificationDate] as? Date
+    }
+
+    // MARK: Liste des dépôts et index des builds
+
+    private let lists: [(file: (name: String, address: String), use: (Data) -> Bool)] = [
+        (("repositories.json", Catalog.address), { Catalog.use($0) }), (("builds.json", BuildIndex.address), { BuildIndex.use($0) }),
+    ]
+    private var listsRead: Date?
+
+    /// Relit les deux listes sur GitHub. Sans réseau, les dernières lues restent en service.
+    private func refreshLists() async {
+        if let listsRead, -listsRead.timeIntervalSinceNow < 1800 { return }
+        for (file, use) in lists {
+            guard let data = try? await Downloader.get(file.address), use(data) else { continue }
+            try? data.write(to: support.appendingPathComponent(file.name))
+            listsRead = Date()
+        }
     }
 
     // MARK: Lecture de l'EFI
@@ -224,6 +243,7 @@ final class Model: ObservableObject {
         busy = L("Recherche des versions…", "Looking for versions…")
         defer { busy = nil }
         if only == nil { known = [:]; catalog = nil }
+        if only == nil { await refreshLists() }
         let config = hasRead ? try? OCConfig(snapshot.appendingPathComponent("config.plist")) : nil
         let kexts = installedKexts()
         if only == nil, let config { await follow(kexts, config: config) }
@@ -283,6 +303,7 @@ final class Model: ObservableObject {
     /// Le build exact du kext installé : canal, variante et release. Chaque fichier n'est cherché qu'une fois.
     /// `offered` : la version proposée, quand c'est déjà ce fichier.
     private func origin(of old: Kext, _ source: Source, offered: Offer?, macOS: Int) async -> Origin? {
+        if let exact = (try? old.digest()).flatMap({ BuildIndex.current.origin(of: $0, kext: old.executable) }) { return exact }
         let list = (try? await releases(source)) ?? []
         if let offered {
             let pre = list.first { $0.tag_name == offered.tag }?.prerelease ?? false
@@ -351,7 +372,7 @@ final class Model: ObservableObject {
                         item.publishedVariant = source.variant
                         item.origin = await origin(of: old, source, offered: verdict == .same ? offer : nil, macOS: macOS)
                         if verdict != .same, old.version == new.version || source.pinned != nil, item.origin?.variant == source.variant,
-                           let list = try? await releases(source).map(\.tag_name), let mine = item.build.flatMap(list.firstIndex),
+                           let list = try? await releases(source).map(\.tag_name), item.origin?.repo.map({ Source.parse($0)?.id == source.id }) ?? true, let mine = item.build.flatMap(list.firstIndex),
                            let theirs = list.firstIndex(of: offer.tag) {
                             // Même numéro : c'est l'ordre de publication qui dit lequel est le plus récent.
                             item.status = theirs > mine ? .newer : .update
@@ -483,6 +504,23 @@ final class Model: ObservableObject {
             busy = L("Recherche du dépôt de \(old.executable)…", "Looking for the repository of \(old.executable)…")
             let macOS = config.macOS(for: old.bundle, current: MacOS.current)
             let product = Dortania.product(of: old.executable)
+            // Le plus sûr : ce fichier exact est dans l'index, avec son dépôt.
+            if let exact = (try? old.digest()).flatMap({ BuildIndex.current.origin(of: $0, kext: old.executable) }),
+               let repo = exact.repo, var source = Source.parse(repo) {
+                let official = Dortania.usual[product]?.lowercased() == repo.lowercased()
+                source.product = official ? product : nil
+                source.kexts = [old.executable]
+                source.channel = exact.channel
+                source.variant = exact.variant
+                if !official {
+                    source.confirmed = false
+                    source.reason = L("même fichier que \(exact.tag)", "same file as \(exact.tag)")
+                }
+                if let i = sources.firstIndex(where: { $0.id == source.id }) { sources[i].kexts.append(old.executable) }
+                else if official { sources.append(source) } else { sources.insert(source, at: 0) }
+                refreshRows()
+                continue
+            }
             if let repo = Dortania.usual[product] {
                 if let i = sources.firstIndex(where: { $0.product == product }) { sources[i].kexts.append(old.executable); continue }
                 let build = try? await dortania().products[product]?.offer

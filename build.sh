@@ -11,6 +11,7 @@ cp Resources/AppIcon.icns LICENSE "$APP/Contents/Resources/"
 {
     echo 'enum Embedded {'
     for name in efi update; do printf '    static let %s = ##"""\n' "$name"; cat "Resources/$name.sh"; echo '"""##'; done
+    printf '    static let repositories = ##"""\n'; cat catalog/repositories.json; echo '"""##'
     echo '}'
 } > build/Embedded.swift
 xcrun swiftc -O -whole-module-optimization -swift-version 5 -parse-as-library -module-name "$NAME" \

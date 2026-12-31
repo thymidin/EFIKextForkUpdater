@@ -16,7 +16,8 @@ All notable changes to EFIKextForkUpdater. Each release's notes on GitHub are ta
 - Never changes config.plist. Shows which boot-args the release notes mention, and whether you have them.
 - Checks Lilu's version, OpenCore Vault and the kext's layout before installing.
 - When the version number stays the same, finds which release your kext comes from and shows it: pre-release.2 → pre-release.4. A menu lists every version, so you can pick one.
-- Shows what each kext really is, with a color: Release, Pre-release, Latest build, Research or Debug.
+- Recognizes the exact build of each kext from an index updated every day: original or fork, channel and variant. The index and the list of repositories are on GitHub, so they grow without a new version of the app.
+- Shows what each kext really is, with a color: Original or Fork, Release, Pre-release, Latest build, Research or Debug.
 - Check the kexts you want, and update only those.
 - Lists the known repositories of each kext, forks included, and searches GitHub for more.
 - Mounts, opens and unmounts the EFI partition, from the window or the menu bar.

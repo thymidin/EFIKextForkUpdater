@@ -200,10 +200,14 @@ extension Installed {
 /// Ce que l'EFI contient vraiment : une couleur par canal et par variante, toujours avec son nom.
 struct OriginBadges: View {
     let kext: Installed
+    let followed: String
 
     var body: some View {
         HStack(spacing: 4) {
             if let origin = kext.origin {
+                let repo = origin.repo ?? followed
+                if repo.lowercased() == Known.original(of: kext.executable)?.lowercased() { badge("Original", .teal).help(repo) }
+                else { badge("Fork · " + (repo.split(separator: "/").dropLast().last.map(String.init) ?? repo), .indigo).help(repo) }
                 switch origin.channel {
                 case .release: badge("Release", .green)
                 case .pre: badge("Pre-release", .orange)
@@ -238,7 +242,9 @@ struct RepositoriesView: View {
     @State private var link = ""
 
     private var known: [String] { (Dortania.usual[Dortania.product(of: kext)].map { [$0] } ?? []) + Known.repos(for: kext) }
-    private var others: [Downloader.Repository] { (found ?? []).filter { r in !known.contains { $0.lowercased() == r.full_name.lowercased() } } }
+    /// Vérifiés par l'index : ils ont vraiment publié ce kext.
+    private var indexed: [String] { BuildIndex.current.repos(for: kext).filter { r in !known.contains { $0.lowercased() == r.lowercased() } } }
+    private var others: [Downloader.Repository] { (found ?? []).filter { r in !(known + indexed).contains { $0.lowercased() == r.full_name.lowercased() } } }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -246,6 +252,9 @@ struct RepositoriesView: View {
             List {
                 if !known.isEmpty {
                     Section(L("Connus", "Known")) { ForEach(known, id: \.self) { line($0, detail: nil) } }
+                }
+                if !indexed.isEmpty {
+                    Section(L("Ont publié ce kext", "Have published this kext")) { ForEach(indexed, id: \.self) { line($0, detail: nil) } }
                 }
                 Section(L("Trouvés sur GitHub", "Found on GitHub")) {
                     if let problem { Text(problem).foregroundStyle(.secondary) }
@@ -372,9 +381,13 @@ struct RowView: View {
                         Toggle(kext.bundle, isOn: Binding(get: { model.selected.contains(kext.bundle) }, set: { model.select(kext.bundle, in: row, $0) }))
                             .toggleStyle(.checkbox).labelsHidden()
                     }
-                    Text(kext.bundle)
-                    Text(kext.version).foregroundStyle(.secondary)
-                    OriginBadges(kext: kext)
+                    VStack(alignment: .leading, spacing: 3) {
+                        HStack {
+                            Text(kext.bundle)
+                            Text(kext.version).foregroundStyle(.secondary)
+                        }
+                        OriginBadges(kext: kext, followed: row.source.name)
+                    }
                     Spacer()
                     state(of: kext)
                     Menu {

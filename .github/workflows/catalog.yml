@@ -1,0 +1,44 @@
+name: Catalog
+
+# Every day, opens the kexts newly published by the repositories of catalog/repositories.json, by their forks and by
+# Dortania, and notes who each file belongs to. The app reads the result, builds.json, from the "catalog" branch.
+on:
+  schedule:
+    - cron: "37 3 * * *"
+  push:
+    branches: [main]
+    paths: ["catalog/**", "tools/**", ".github/workflows/catalog.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency: catalog
+
+jobs:
+  index:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v6
+      - name: Previous index
+        run: |
+          mkdir -p out
+          git fetch -q --depth 1 origin catalog && git --work-tree=out checkout FETCH_HEAD -- . && git reset -q || echo "first time"
+      - name: Index
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          swiftc -swift-version 5 -O -o "$RUNNER_TEMP/index" Sources/Core.swift tools/main.swift
+          "$RUNNER_TEMP/index" catalog/repositories.json out 35
+          ls -la out
+      - name: Publish on the catalog branch
+        # A generated branch: only its last state is kept.
+        run: |
+          cd out
+          git init -q -b catalog
+          git add builds.json seen.json
+          git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" commit -q -m "Index of $(date -u +%F)"
+          git -c http.extraheader="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)" push -q --force "https://github.com/$GITHUB_REPOSITORY" catalog
+        env:
+          GH_TOKEN: ${{ github.token }}

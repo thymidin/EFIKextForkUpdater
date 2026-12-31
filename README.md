@@ -28,6 +28,12 @@ Then click **Read the EFI…**. macOS asks for your password, because the EFI pa
 - `config.plist` is never changed: boot-args, load order and `MinKernel`/`MaxKernel` stay as they are. The app lists the boot-args that the release notes mention; adding them is up to you.
 - It refuses to install when OpenCore Vault is on, when a kext needs a newer Lilu, or when its layout no longer matches `config.plist`.
 
+## Add a repository to the list
+
+The app reads [catalog/repositories.json](catalog/repositories.json) from GitHub, so a repository added there reaches everyone without a new version. For each kext: `original` is the author's repository, `repositories` are the ones to suggest, most followed first.
+
+Every day, a [workflow](.github/workflows/catalog.yml) opens the kexts published by these repositories, by their forks and by Dortania, and writes who each file belongs to in `builds.json`, on the `catalog` branch.
+
 ## If the Mac no longer boots
 
 Keep a bootable USB key with a working EFI. From macOS, use **Go back…** in the app. From Windows or Linux, the previous kexts are on the EFI partition in `EFIKextForkUpdater/precedent`: copy them back to `EFI/OC/Kexts`.
