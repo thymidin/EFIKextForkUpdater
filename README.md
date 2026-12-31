@@ -144,7 +144,6 @@ These are recognized on their own, with their original author, their forks and t
 - The app updates itself from this repository's releases while its window is closed, then comes back in the menu bar. You can turn this off in Settings.
 - Updating kexts never changes `config.plist`: boot-args, load order and `MinKernel`/`MaxKernel` stay as they are. The app lists the boot-args that the release notes mention; adding them is up to you.
 - It refuses to install when OpenCore Vault is on, when a kext needs a newer Lilu, or when its layout no longer matches `config.plist`.
-
 - Dev builds come from the repository's main branch only, never from someone's pull request. GitHub asks for an account to download them, so they go through [nightly.link](https://nightly.link); the app checks each file against the SHA-256 that GitHub gives.
 
 ## Updating OpenCore
@@ -159,7 +158,7 @@ Choose **Release** or **Latest build**, then **Prepare the update…**. Nothing 
   - Settings that were renamed are carried over. If one is lost for good, you have to accept it.
   - The rest of the file keeps its exact text. The result is compared value by value with the original, then checked again by ocvalidate. If anything is off, nothing is installed.
 
-It refuses to go on with OpenCore Vault, an `OpenCore.efi` signed for UEFI Secure Boot, 32-bit OpenCore, or emulated NVRAM from before OpenCore 0.8.
+It refuses to go on with OpenCore Vault, an `OpenCore.efi` signed for UEFI Secure Boot, 32-bit OpenCore, or emulated NVRAM in the old format (`NVRAM > LegacyEnable`).
 
 ## Add a repository to the list
 
