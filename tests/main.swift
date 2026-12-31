@@ -9,6 +9,31 @@ func fails(_ name: String, _ body: () throws -> Void) {
     do { try body(); check(false, name) } catch { print("ok    \(name) -> \(error.localizedDescription)") }
 }
 
+if CommandLine.arguments[1] == "depots" {
+    // Chaque dépôt connu publie-t-il vraiment son kext ?
+    Downloader.token = ProcessInfo.processInfo.environment["GITHUB_TOKEN"]
+    let loader = Downloader(cache: URL(fileURLWithPath: CommandLine.arguments[2]))
+    var good: [String] = [], bad: [String] = []
+    for repo in Set(Known.table.values.joined()).sorted() {
+        let wanted = Known.table.filter { $0.value.contains(repo) }.map(\.key).sorted()
+        var found = Set<String>(), why = ""
+        for macOS in [26, 15, 14, 12] where found.isDisjoint(with: wanted) {
+            do {
+                var source = Source.parse(repo)!
+                let list = try await Downloader.releases(source)
+                let offer = try await Downloader.offer(Pick.release(list, channel: .pre), source: source)
+                source.variant = offer.variants.first ?? .release
+                found.formUnion(try await loader.contents(of: offer, source: source, installed: wanted, macOS: macOS))
+                why = "contient \(found.sorted())"
+            } catch { why = error.localizedDescription }
+        }
+        let missing = wanted.filter { !found.contains($0) }
+        if missing.isEmpty { good.append(repo) } else { bad.append("\(repo) \(missing) : \(why)") }
+    }
+    print("::notice::OK \(good.joined(separator: ", "))%0AKO " + bad.joined(separator: "%0AKO "))
+    exit(0)
+}
+
 let oc = URL(fileURLWithPath: CommandLine.arguments[1]), cache = URL(fileURLWithPath: CommandLine.arguments[2])
 let config = try OCConfig(oc.appendingPathComponent("config.plist"))
 let kextsFolder = oc.appendingPathComponent("Kexts")
@@ -131,6 +156,11 @@ check(Pick.label("v1.0.0-pre-release.4", version: "1.0.0") == "pre-release.4" &&
       && Pick.label("1.7.3", version: "1.7.3") == "1.7.3" && Pick.label("v1.0.0.5", version: "1.0.0") == "v1.0.0.5", "noms de build")
 check(efiMountPoint("   Partition Type:            EFI\n   Mounted:  Yes\n   Mount Point:               /Volumes/EFI 1\n") == "/Volumes/EFI 1"
       && efiMountPoint("   Partition Type:  EFI\n   Mounted:   No\n") == nil && efiMountPoint("   Partition Type:  Apple_APFS\n   Mount Point:  /Volumes/X\n") == nil, "EFI montée ou non")
+let liluDebug = await loader.origin(of: debugLilu, debug, in: [], builds: [catalog.products["Lilu"]!.offer], macOS: 26)
+check(liluDebug?.channel == .build && liluDebug?.variant == .debug, "Lilu Debug de Dortania reconnu")
+let past = Dortania.history(Data(#"{"Lilu":{"versions":[{"version":"1.7.3","commit":{"sha":"abcdef123","url":"https://github.com/a/b/commit/abcdef123"},"links":{"release":"https://x/L-RELEASE.zip"}},{"version":"1.7.2","commit":{"sha":"1","url":"https://github.com/a/b/commit/1"},"links":{}}]}}"#.utf8), product: "Lilu", version: "1.7.3")
+check(past.map(\.tag) == ["1.7.3 (abcdef1)"], "historique Dortania")
+check(Known.table.values.joined().allSatisfy { Source.parse($0) != nil }, "\(Set(Known.table.values.joined()).count) dépôts connus, liens valides")
 let atom = "<feed><entry><id>x</id><updated>2026-01-02</updated><link rel=\"alternate\" href=\"https://github.com/a/b/releases/tag/v1%2B2\"/><content type=\"html\">&lt;h3&gt;New&lt;/h3&gt;\n&lt;ul&gt;\n&lt;li&gt;&lt;code&gt;-arg&lt;/code&gt; a &amp;amp; b&lt;/li&gt;\n&lt;/ul&gt;</content></entry></feed>"
 check(Web.parse(atom).first?.tag == "v1+2" && Web.text(Web.parse(atom)[0].html) == "# New\n\n- `-arg` a & b", "flux Atom \(Web.text(Web.parse(atom)[0].html).debugDescription)")
 
@@ -156,7 +186,7 @@ if let token = ProcessInfo.processInfo.environment["GITHUB_TOKEN"] {
     }
     let reds = try await Downloader.releases(red)
     let mine = await loader.origin(of: efi("NootedRed.kext"), red, in: reds, macOS: 26)
-    report.append("builds NootedRed \(Pick.list(reds, channel: .pre).map { Pick.label($0.tag_name, version: "1.0.0") }), EFI publique : \(mine ?? "non reconnu")")
+    report.append("builds NootedRed  \(Pick.list(reds, channel: .pre).map { Pick.label($0.tag_name, version: "1.0.0") }), EFI publique : \(mine.map { "\($0.tag) \($0.channel) \($0.variant)" } ?? "non reconnu")")
     // Le site doit donner la même chose que l'API, pour les jours où elle refuse.
     for repo in ["retropineaple/ForbiddenItlwm", "steve12311/NootedRed", "acidanthera/Lilu", "laobamac/SimpleHDA", "DrogaBox/ryzenstatus-utils"] {
         let api = try await Downloader.releases(Source(repo: repo, kexts: []))

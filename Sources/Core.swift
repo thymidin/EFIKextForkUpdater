@@ -119,23 +119,44 @@ struct Offer: Codable, Equatable {
 
 /// Dépôts connus pour les kexts absents de Dortania. Plusieurs auteurs publient parfois le même : l'appli compare.
 enum Known {
-    static func repos(for kext: String) -> [String] {
-        switch kext {
-        case "NootedRed": return ["steve12311/NootedRed", "git.chefkiss.dev/AppleHax/NootedRed"]
-        case "ForbiddenItlwm", "BTLEAdvFixup": return ["retropineaple/ForbiddenItlwm"]
-        case "AMDRyzenCPUPowerManagement", "SMCAMDProcessor": return ["DrogaBox/ryzenstatus-utils", "trulyspinach/SMCAMDProcessor"]
-        case "AMDCCDScheduler", "GPUSensors": return ["DrogaBox/ryzenstatus-utils"]
-        case "AirportItlwm", "itlwm": return ["OpenIntelWireless/itlwm", "kgp-macPro/AirportItlwm-Tahoe"]
-        case "NootRX", "ForgedInvariant": return ["git.chefkiss.dev/AppleHax/" + kext]
-        default: return others[kext].map { [$0] } ?? []
-        }
-    }
-    private static let others = [
-        "SimpleHDA": "laobamac/SimpleHDA", "iBridged": "Carnations-Botanica/iBridged",
-        "LucyRTL8125Ethernet": "Mieze/LucyRTL8125Ethernet", "IntelLucy": "Mieze/IntelLucy", "AtherosE2200Ethernet": "Mieze/AtherosE2200Ethernet",
-        "RealtekCardReader": "0xFireWolf/RealtekCardReader", "RealtekCardReaderFriend": "0xFireWolf/RealtekCardReaderFriend",
-        "AsusSMC": "hieplpvip/AsusSMC", "YogaSMC": "zhen-zen/YogaSMC", "AlpsHID": "blankmac/AlpsHID", "Innie": "cdf/Innie",
-    ]
+    /// Du plus suivi au moins suivi. Pour un kext usuel, ce sont les variantes au dépôt officiel.
+    static let table: [String: [String]] = {
+        let ryzen = ["DrogaBox/ryzenstatus-utils", "trulyspinach/SMCAMDProcessor", "DrogaBox/SMCAMDProcessor-personal", "htmambo/SMCAMDProcessor"]
+        let forbidden = ["retropineaple/ForbiddenItlwm", "xSiwy/ForbiddenItlwm-AC8260", "dfdfwff/ForbiddenItlwm-Sequoia-AX210", "Linwayne04/ForbiddenItlwm-Monterey"]
+        let intelBluetooth = ["lshbluesky/IntelBluetoothFirmware", "Vinhts/IntelBluetoothFirmware"]
+        return [
+            // Graphismes
+            "NootedRed": ["steve12311/NootedRed", "git.chefkiss.dev/AppleHax/NootedRed", "xiaot-evo/NootedRed", "OscarrWu/NootedRed"],
+            "NootRX": ["git.chefkiss.dev/AppleHax/NootRX"],
+            "WhateverGreen": ["lshbluesky/WhateverGreen", "Carnations-Botanica/WhateverGreen", "joevt/WhateverGreen", "miyatimusica/WhateverGreen-IceLake-HDMIB"],
+            // Processeur et capteurs
+            "AMDRyzenCPUPowerManagement": ryzen, "SMCAMDProcessor": ryzen,
+            "AMDCCDScheduler": ["DrogaBox/ryzenstatus-utils"], "GPUSensors": ["DrogaBox/ryzenstatus-utils"],
+            "ForgedInvariant": ["git.chefkiss.dev/AppleHax/ForgedInvariant", "hoaug-tran/ForgedInvariant"],
+            "RadeonSensor": ["aluveitie/RadeonSensor"], "SMCRadeonGPU": ["aluveitie/RadeonSensor"],
+            "VirtualSMC": ["brkbrlz16/VirtualSMC"], "AsusSMC": ["hieplpvip/AsusSMC"], "YogaSMC": ["zhen-zen/YogaSMC"],
+            // Wi-Fi et Bluetooth
+            "ForbiddenItlwm": forbidden, "BTLEAdvFixup": forbidden,
+            "AirportItlwm": ["OpenIntelWireless/itlwm", "Ersiter/Eric-AirportItlwm", "jzrodriguez98/itlwm", "kgp-macPro/AirportItlwm-Tahoe",
+                             "laobamac/itlwm", "DexterSLamb/itlwm", "Lorys89/itlwm", "usr-sse2/itlwm"],
+            "itlwm": ["OpenIntelWireless/itlwm", "jzrodriguez98/itlwm", "laobamac/itlwm", "Lorys89/itlwm"],
+            "IntelBluetoothFirmware": intelBluetooth, "IntelBTPatcher": intelBluetooth,
+            "BlueToolFixup": ["hexxyan/BlueToolFixup-FixA2DP", "Ersiter/Eric-BlueToolFixup", "enigma131/BrcmPatchRAM"],
+            // Son
+            "SimpleHDA": ["laobamac/SimpleHDA"], "AppleALC": ["hoaug-tran/AppleALC", "lshbluesky/AppleALC"],
+            "VoodooHDA": ["CloverHackyColor/VoodooHDA", "chris1111/VoodooHDA-Tahoe"],
+            // Réseau
+            "RealtekRTL8111": ["Mieze/RTL8111_driver_for_OS_X"], "LucyRTL8125Ethernet": ["Mieze/LucyRTL8125Ethernet"],
+            "IntelMausiEthernet": ["Mieze/IntelMausiEthernet", "CloverHackyColor/IntelMausiEthernet"], "IntelLucy": ["Mieze/IntelLucy"],
+            "AtherosE2200Ethernet": ["Mieze/AtherosE2200Ethernet"], "AppleIGC": ["SongXiaoXi/AppleIGC", "dr0pmead/AppleIGC"],
+            // Pavés tactiles, lecteurs de cartes, système
+            "VoodooI2CHID": ["VoodooI2C/VoodooI2CHID"], "AlpsHID": ["blankmac/AlpsHID"],
+            "RealtekCardReader": ["0xFireWolf/RealtekCardReader"], "RealtekCardReaderFriend": ["0xFireWolf/RealtekCardReaderFriend"],
+            "USBToolBox": ["USBToolBox/kext"], "Innie": ["cdf/Innie"], "iBridged": ["Carnations-Botanica/iBridged"],
+            "FeatureUnlock": ["kgp-macPro/FeatureUnlock-Tahoe"], "AMDHV": ["nofendian17/amdhv"],
+        ]
+    }()
+    static func repos(for kext: String) -> [String] { table[kext] ?? [] }
     /// Zips rangés dans le dépôt plutôt que dans les releases : évite de demander toute la liste des fichiers.
     static let files = ["drogabox/ryzenstatus-utils": ["ReleaseAssets/AMDRyzenCPUPowerManagement-Kexts.zip", "ReleaseAssets/AMDCCDScheduler-Kext.zip",
                                                        "ReleaseAssets/GPU-Package.zip"]]
@@ -206,18 +227,31 @@ struct Dortania {
                   let commit = version["commit"] as? [String: Any], let address = commit["url"] as? String,
                   let links = version["links"] as? [String: Any] else { continue }
             let path = address.split(separator: "/").map(String.init)
-            guard path.count > 3 else { continue }
-            let hashes = version["hashes"] as? [String: Any] ?? [:]
-            let assets = ["release", "debug"].compactMap { key -> Asset? in
-                guard let link = links[key] as? String else { return nil }
-                let hash = (hashes[key] as? [String: Any])?["sha256"] as? String
-                return Asset(name: (link as NSString).lastPathComponent, browser_download_url: link, digest: hash.map { "sha256:" + $0 })
-            }
-            products[name] = Product(repo: path[2] + "/" + path[3], offer: Offer(
-                tag: "\(version["version"] as? String ?? "?") (\((commit["sha"] as? String ?? "").prefix(7)))", url: address,
-                notes: commit["message"] as? String ?? "", date: String((version["date_built"] as? String ?? "").prefix(10)), assets: assets))
+            guard path.count > 3, let offer = Dortania.offer(version) else { continue }
+            products[name] = Product(repo: path[2] + "/" + path[3], offer: offer)
         }
     }
+
+    private static func offer(_ version: [String: Any]) -> Offer? {
+        guard let commit = version["commit"] as? [String: Any], let address = commit["url"] as? String, let links = version["links"] as? [String: Any]
+        else { return nil }
+        let hashes = version["hashes"] as? [String: Any] ?? [:]
+        let assets = ["release", "debug"].compactMap { key -> Asset? in
+            guard let link = links[key] as? String else { return nil }
+            let hash = (hashes[key] as? [String: Any])?["sha256"] as? String
+            return Asset(name: (link as NSString).lastPathComponent, browser_download_url: link, digest: hash.map { "sha256:" + $0 })
+        }
+        return Offer(tag: "\(version["version"] as? String ?? "?") (\((commit["sha"] as? String ?? "").prefix(7)))", url: address,
+                     notes: commit["message"] as? String ?? "", date: String((version["date_built"] as? String ?? "").prefix(10)), assets: assets)
+    }
+
+    /// Les anciens builds d'un kext portant ce numéro, du plus récent au plus ancien.
+    static func history(_ data: Data, product: String, version: String) -> [Offer] {
+        let root = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+        let all = (root?[product] as? [String: Any])?["versions"] as? [[String: Any]] ?? []
+        return all.filter { $0["version"] as? String == version }.compactMap(offer)
+    }
+    static let historyAddress = "https://raw.githubusercontent.com/dortania/build-repo/builds/config.json"
 
     static func load() async throws -> Dortania {
         try Dortania(await Downloader.get("https://raw.githubusercontent.com/dortania/build-repo/builds/latest.json"))
@@ -690,6 +724,13 @@ enum Web {
 
 // MARK: - Détection du dépôt, du canal et de la variante
 
+/// Le build exact d'un kext installé.
+struct Origin: Codable, Equatable {
+    var tag: String
+    var channel: Channel
+    var variant: Variant
+}
+
 struct Detection { var source: Source; var exact: Bool }
 
 extension Kext {
@@ -722,11 +763,18 @@ extension Downloader {
         return nil
     }
 
-    /// La release d'où vient exactement ce kext, cherchée de la plus récente à la plus ancienne.
-    func origin(of old: Kext, _ source: Source, in list: [Release], macOS: Int) async -> String? {
-        for release in list.filter({ !$0.draft }).prefix(12) {
+    /// D'où vient exactement ce kext : les builds de Dortania donnés, puis les releases.
+    /// Quand des releases portent son numéro, seules celles-là sont ouvertes.
+    func origin(of old: Kext, _ source: Source, in list: [Release], builds: [Offer] = [], macOS: Int) async -> Origin? {
+        for build in builds.prefix(6) {
+            if let variant = await match(old, source, build, macOS: macOS) { return Origin(tag: build.tag, channel: .build, variant: variant) }
+        }
+        let usable = list.filter { !$0.draft }, named = usable.filter { $0.tag_name.contains(old.version) }
+        for release in (named.isEmpty ? usable : named).prefix(12) {
             guard let offer = try? await Downloader.offer(release, source: source) else { continue }
-            if await match(old, source, offer, macOS: macOS) != nil { return release.tag_name }
+            if let variant = await match(old, source, offer, macOS: macOS) {
+                return Origin(tag: release.tag_name, channel: release.prerelease ? .pre : .release, variant: variant)
+            }
         }
         return nil
     }
@@ -775,12 +823,21 @@ extension Downloader {
         return best.map { Detection(source: $0.source, exact: false) }
     }
 
-    /// Pour un kext inconnu : les dépôts GitHub du même nom, les plus suivis d'abord.
-    static func search(_ kext: String) async -> [Source] {
-        struct Found: Decodable { struct Item: Decodable { var full_name: String; var name: String; var archived: Bool }; var items: [Item] }
-        guard let data = try? await get("https://api.github.com/search/repositories?q=\(kext)+in:name+fork:true&sort=stars&per_page=10"),
-              let found = try? JSONDecoder().decode(Found.self, from: data) else { return [] }
-        return found.items.filter { !$0.archived && $0.name.lowercased() == kext.lowercased() }.prefix(3).compactMap { Source.parse($0.full_name) }
+    struct Repository: Decodable, Identifiable {
+        var full_name: String, name: String, archived: Bool, stargazers_count: Int, pushed_at: String?, description: String?
+        var id: String { full_name }
+    }
+
+    /// Les dépôts GitHub qui portent le nom d'un kext, forks compris, les plus suivis d'abord.
+    static func search(_ kext: String) async throws -> [Repository] {
+        struct Found: Decodable { var items: [Repository] }
+        let data = try await get("https://api.github.com/search/repositories?q=\(kext)+in:name+fork:true&sort=stars&per_page=30")
+        return try JSONDecoder().decode(Found.self, from: data).items
+    }
+
+    /// Pour un kext inconnu : les trois premiers dépôts qui ont exactement son nom.
+    static func guesses(_ kext: String) async -> [Source] {
+        ((try? await search(kext)) ?? []).filter { !$0.archived && $0.name.lowercased() == kext.lowercased() }.prefix(3).compactMap { Source.parse($0.full_name) }
     }
 }
 

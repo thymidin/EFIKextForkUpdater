@@ -26,6 +26,19 @@ jobs:
       - name: EFI script, simulated disks
         run: bash tests/efi-test.sh "$RUNNER_TEMP/ninkear" "$RUNNER_TEMP/cache/stage"
 
+  # Do the known repositories still publish their kext? Never blocks a build.
+  repositories:
+    runs-on: macos-26-intel
+    timeout-minutes: 10
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v6
+      - env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          xcrun swiftc -swift-version 5 -O -o "$RUNNER_TEMP/tests" Sources/Core.swift tests/main.swift
+          "$RUNNER_TEMP/tests" depots "$RUNNER_TEMP/cache"
+
   opens:
     runs-on: macos-26-intel
     timeout-minutes: 6

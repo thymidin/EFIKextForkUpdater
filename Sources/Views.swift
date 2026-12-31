@@ -3,8 +3,10 @@ import SwiftUI
 struct MainView: View {
     @ObservedObject var model: Model
     @State private var adding = false
+    @State private var looking: String?
     @State private var confirming: [Row] = []
     @State private var goingBack = false
+    @State private var bundles: Set<String> = []
     @State private var restoring: Backup?
 
     var body: some View {
@@ -60,7 +62,11 @@ struct MainView: View {
                 }
                 ForEach(model.rows) { row in
                     Section {
-                        RowView(model: model, row: row) { back in goingBack = back; confirming = [row] }
+                        RowView(model: model, row: row, install: { back in
+                            goingBack = back
+                            bundles = Set(row.kexts.map(\.bundle))
+                            confirming = [row]
+                        }, repositories: { looking = $0 })
                     }
                 }
                 if !model.orphans.isEmpty {
@@ -70,12 +76,7 @@ struct MainView: View {
                                 Text(orphan.bundle)
                                 Text(orphan.version).foregroundStyle(.secondary)
                                 Spacer()
-                                Menu(L("Choisir le dépôt", "Choose repository")) {
-                                    ForEach(orphan.repos, id: \.self) { repo in Button(repo) { Task { await model.add(repo) } } }
-                                    if !orphan.repos.isEmpty { Divider() }
-                                    Button(L("Coller un lien…", "Paste a link…")) { adding = true }
-                                }
-                                .fixedSize()
+                                Button(L("Choisir le dépôt…", "Choose repository…")) { looking = orphan.executable }
                             }
                         }
                     } header: { Text(L("Kexts sans dépôt", "Kexts without a repository")) }
@@ -117,8 +118,9 @@ struct MainView: View {
             Divider()
             footer.padding(12)
         }
-        .frame(minWidth: 520, minHeight: 480)
+        .frame(minWidth: 600, minHeight: 480)
         .sheet(isPresented: $adding) { AddView(model: model) }
+        .sheet(isPresented: Binding(get: { looking != nil }, set: { if !$0 { looking = nil } })) { RepositoriesView(model: model, kext: looking ?? "") }
         .alert(L("Problème", "Problem"), isPresented: Binding(get: { model.message != nil }, set: { if !$0 { model.message = nil } })) {
             Button("OK") {}
         } message: { Text(model.message ?? "") }
@@ -132,8 +134,8 @@ struct MainView: View {
                             isPresented: Binding(get: { !confirming.isEmpty }, set: { if !$0 { confirming = [] } })) {
             Button(L("Sauvegarder et installer", "Back up and install")) {
                 let chosen = confirming
-                let back = goingBack
-                Task { await model.install(chosen, goBack: back) }
+                let back = goingBack, only = bundles
+                Task { await model.install(chosen, only: only, goBack: back) }
             }
         } message: { Text(confirmation) }
         .confirmationDialog(L("Remettre ces anciens kexts ?", "Put these older kexts back?"),
@@ -144,11 +146,16 @@ struct MainView: View {
 
     private var confirmation: String {
         var lines = confirming.flatMap { row in
-            row.kexts.filter { $0.status == .update || goingBack && $0.status == .newer }.map { kext in
+            row.kexts.filter { bundles.contains($0.bundle) && ($0.status == .update || goingBack && $0.status == .newer) }.map { kext in
                 "\(kext.bundle) : \(kext.change)"
             }
         }
         lines += confirming.compactMap(\.warning)
+        let split = confirming.filter { !goingBack && !Set(model.updatable($0)).isSubset(of: bundles) }.map(\.title)
+        if !split.isEmpty {
+            lines.append(L("Attention : tu ne mets à jour qu'une partie de \(split.joined(separator: ", ")), alors que ces kexts vont ensemble.",
+                           "Careful: you are updating only a part of \(split.joined(separator: ", ")), and these kexts go together."))
+        }
         lines.append(L("config.plist et tes boot-args ne changent pas. Garde une clé USB de secours.",
                        "config.plist and your boot-args stay as they are. Keep a rescue USB key."))
         return lines.joined(separator: "\n")
@@ -164,18 +171,122 @@ struct MainView: View {
             }
             Spacer()
             Button(L("Vérifier", "Check now")) { Task { await model.check() } }.disabled(model.busy != nil)
-            Button(L("Tout mettre à jour…", "Update all…")) { goingBack = false; confirming = model.updates }
-                .buttonStyle(.borderedProminent).disabled(model.busy != nil || model.updates.isEmpty)
+            if !model.updates.isEmpty {
+                let all = model.selected.count == model.updates.flatMap(model.updatable).count
+                Button(all ? L("Tout décocher", "Uncheck all") : L("Tout cocher", "Check all")) { model.selectAll(!all) }.disabled(model.busy != nil)
+            }
+            Button(model.selected.isEmpty ? L("Mettre à jour…", "Update…") : L("Mettre à jour (\(model.selected.count))…", "Update (\(model.selected.count))…")) {
+                goingBack = false
+                bundles = model.selected
+                confirming = model.updates.filter { !bundles.isDisjoint(with: model.updatable($0)) }
+            }
+            .buttonStyle(.borderedProminent).disabled(model.busy != nil || model.selected.isEmpty)
         }
     }
 }
 
 extension Installed {
-    /// « 1.0.2 → 1.0.3 », ou « pre-release.2 → pre-release.4 » quand le numéro ne change pas.
+    /// « 1.0.2 → 1.0.3 », « pre-release.2 → pre-release.4 » ou « Debug → Release » quand le numéro ne change pas.
     var change: String {
         guard version == published else { return "\(version) → \(published)" }
         let new = Pick.label(publishedBuild ?? published, version: version)
-        return (build.map { Pick.label($0, version: version) } ?? L("build non reconnu", "unknown build")) + " → " + new
+        guard let origin else { return L("build non reconnu", "unknown build") + " → " + new }
+        let old = Pick.label(origin.tag, version: version)
+        if origin.variant == publishedVariant { return "\(old) → \(new)" }
+        return old == new ? "\(origin.variant.label) → \(publishedVariant.label)" : "\(old) \(origin.variant.label) → \(new) \(publishedVariant.label)"
+    }
+}
+
+/// Ce que l'EFI contient vraiment : une couleur par canal et par variante, toujours avec son nom.
+struct OriginBadges: View {
+    let kext: Installed
+
+    var body: some View {
+        HStack(spacing: 4) {
+            if let origin = kext.origin {
+                switch origin.channel {
+                case .release: badge("Release", .green)
+                case .pre: badge("Pre-release", .orange)
+                case .build: badge("Latest build", .blue)
+                }
+                switch origin.variant {
+                case .release: EmptyView()
+                case .research: badge("Research", .purple)
+                case .debug: badge("Debug", .red)
+                }
+            } else if kext.status == .update || kext.status == .newer {
+                badge(L("Non reconnu", "Unknown"), .gray)
+                    .help(L("Ce fichier ne correspond à aucun build publié récemment : build plus ancien, ou kext modifié.",
+                            "This file matches no recently published build: an older one, or a modified kext."))
+            }
+        }
+    }
+
+    private func badge(_ text: String, _ color: Color) -> some View {
+        Text(text).font(.caption2.weight(.semibold)).foregroundStyle(color)
+            .padding(.horizontal, 6).padding(.vertical, 2).background(color.opacity(0.15), in: Capsule()).fixedSize()
+    }
+}
+
+/// Tous les dépôts connus d'un kext, puis ceux trouvés sur GitHub.
+struct RepositoriesView: View {
+    @ObservedObject var model: Model
+    let kext: String
+    @Environment(\.dismiss) private var dismiss
+    @State private var found: [Downloader.Repository]?
+    @State private var problem: String?
+    @State private var link = ""
+
+    private var known: [String] { (Dortania.usual[Dortania.product(of: kext)].map { [$0] } ?? []) + Known.repos(for: kext) }
+    private var others: [Downloader.Repository] { (found ?? []).filter { r in !known.contains { $0.lowercased() == r.full_name.lowercased() } } }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text(L("Dépôts pour \(kext)", "Repositories for \(kext)")).font(.headline)
+            List {
+                if !known.isEmpty {
+                    Section(L("Connus", "Known")) { ForEach(known, id: \.self) { line($0, detail: nil) } }
+                }
+                Section(L("Trouvés sur GitHub", "Found on GitHub")) {
+                    if let problem { Text(problem).foregroundStyle(.secondary) }
+                    else if found == nil { ProgressView().controlSize(.small) }
+                    ForEach(others) { repo in
+                        line(repo.full_name, detail: "★ \(repo.stargazers_count) · \((repo.pushed_at ?? "").prefix(10))"
+                             + (repo.archived ? L(" · archivé", " · archived") : ""))
+                    }
+                }
+            }
+            .frame(height: 280)
+            Text(L("L'appli vérifie que le dépôt publie bien ce kext avant de le suivre.", "The app checks that the repository publishes this kext before following it."))
+                .font(.caption).foregroundStyle(.secondary)
+            HStack {
+                TextField(L("Autre lien", "Another link"), text: $link, prompt: Text(L("Coller un lien", "Paste a link"))).textFieldStyle(.roundedBorder)
+                Button(L("Ajouter", "Add")) { use(link) }.disabled(link.isEmpty)
+                Button(L("Fermer", "Close"), role: .cancel) { dismiss() }
+            }
+        }
+        .padding(20).frame(width: 520)
+        .task {
+            do { found = try await Downloader.search(kext) } catch { problem = error.localizedDescription }
+        }
+    }
+
+    private func line(_ repo: String, detail: String?) -> some View {
+        HStack {
+            VStack(alignment: .leading) {
+                Text(repo)
+                if let detail { Text(detail).font(.caption).foregroundStyle(.secondary) }
+            }
+            Spacer()
+            if model.rows.contains(where: { $0.source.kexts.contains(kext) && $0.source.id == Source.parse(repo)?.id }) {
+                Text(L("suivi", "followed")).foregroundStyle(.green)
+            } else { Button(L("Utiliser", "Use")) { use(repo) } }
+        }
+    }
+
+    private func use(_ repo: String) {
+        dismiss()
+        Task { await model.add(repo) }
     }
 }
 
@@ -184,12 +295,10 @@ struct RowView: View {
     let row: Row
     /// Faux : mettre à jour. Vrai : revenir à la version publiée, plus ancienne.
     let install: (Bool) -> Void
+    /// Ouvre la liste des dépôts d'un kext.
+    let repositories: (String) -> Void
     @State private var showsNotes: Bool?
 
-    /// Les autres auteurs connus de ces kexts.
-    private var others: [String] {
-        Array(Set(row.source.kexts.flatMap(Known.repos))).filter { Source.parse($0)?.id != row.source.id }.sorted()
-    }
     private var variants: [Variant] { Set((row.offer?.variants ?? []) + [row.source.variant]).sorted() }
 
     var body: some View {
@@ -209,8 +318,8 @@ struct RowView: View {
                     if !row.source.choices.isEmpty, let kext = row.source.choices.keys.sorted().first {
                         Button(L("Oublier le fichier choisi", "Forget the chosen file")) { Task { await model.choose("", for: kext, in: row.source) } }
                     }
-                    ForEach(others, id: \.self) { repo in
-                        Button(L("Utiliser \(repo)", "Use \(repo)")) { Task { await model.add(repo) } }
+                    ForEach(row.source.kexts, id: \.self) { kext in
+                        Button(L("Autres dépôts pour \(kext)…", "Other repositories for \(kext)…")) { repositories(kext) }
                     }
                     Button(L("Ne plus suivre", "Stop following"), role: .destructive) { model.remove(row.source) }
                 } label: { Image(systemName: "ellipsis.circle") }
@@ -259,8 +368,13 @@ struct RowView: View {
             }
             ForEach(row.kexts) { kext in
                 HStack {
+                    if kext.status == .update, row.confirmed {
+                        Toggle(kext.bundle, isOn: Binding(get: { model.selected.contains(kext.bundle) }, set: { model.select(kext.bundle, in: row, $0) }))
+                            .toggleStyle(.checkbox).labelsHidden()
+                    }
                     Text(kext.bundle)
                     Text(kext.version).foregroundStyle(.secondary)
+                    OriginBadges(kext: kext)
                     Spacer()
                     state(of: kext)
                     Menu {
@@ -315,7 +429,9 @@ struct RowView: View {
             }
             .fixedSize()
         default:
-            if let build = kext.build { Text(Pick.label(build, version: kext.version)).foregroundStyle(.secondary) }
+            if let build = kext.build, Pick.label(build, version: kext.version) != kext.version {
+                Text(Pick.label(build, version: kext.version)).foregroundStyle(.secondary)
+            }
             Image(systemName: "checkmark").foregroundStyle(.green)
         }
     }

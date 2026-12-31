@@ -11,8 +11,10 @@ struct Installed: Equatable, Identifiable {
     var executable: String
     var version: String
     var published = ""
-    /// Les releases d'où viennent le kext installé et le kext proposé.
-    var build: String?
+    /// Le build exact du kext installé, puis la release et la variante proposées.
+    var origin: Origin?
+    var publishedVariant = Variant.release
+    var build: String? { origin?.tag }
     var publishedBuild: String?
     var status: Status
     var id: String { bundle }
@@ -87,6 +89,9 @@ final class Model: ObservableObject {
         set { defaults.set(newValue.sorted(), forKey: "dismissed") }
     }
     private var catalog: (date: Date, value: Dortania)?
+    private var oldBuilds: Data?
+    /// Les mises à jour cochées, par nom de dossier.
+    @Published private(set) var selected: Set<String> = []
     private var known: [String: (date: Date, value: [Release])] = [:]
     private var partition: String? {
         get { defaults.string(forKey: "partition") }
@@ -228,6 +233,7 @@ final class Model: ObservableObject {
             let row = await examine(source, config: config, kexts: kexts)
             set(source.id) { $0 = row }
         }
+        selected.formIntersection(updates.flatMap(updatable))
         guard only == nil else { return }
         lastCheck = Date()
         defaults.set(lastCheck, forKey: "lastCheck")
@@ -274,17 +280,38 @@ final class Model: ObservableObject {
         return list
     }
 
-    /// La release du kext installé. Chaque fichier n'est cherché qu'une fois.
-    private func build(of old: Kext, _ source: Source, macOS: Int) async -> String? {
-        guard let print = try? old.fingerprint().joined(separator: " "), let list = try? await releases(source) else { return nil }
+    /// Le build exact du kext installé : canal, variante et release. Chaque fichier n'est cherché qu'une fois.
+    /// `offered` : la version proposée, quand c'est déjà ce fichier.
+    private func origin(of old: Kext, _ source: Source, offered: Offer?, macOS: Int) async -> Origin? {
+        let list = (try? await releases(source)) ?? []
+        if let offered {
+            let pre = list.first { $0.tag_name == offered.tag }?.prerelease ?? false
+            return Origin(tag: offered.tag, channel: source.channel == .build ? .build : pre ? .pre : .release, variant: source.variant)
+        }
+        guard let print = try? old.fingerprint().joined(separator: " ") else { return nil }
+        struct Kept: Codable { var origin: Origin? }
         let key = source.id + " " + print
-        var found = defaults.dictionary(forKey: "builds") as? [String: String] ?? [:]
-        if let tag = found[key] { return tag.isEmpty ? nil : tag }
-        busy = L("Recherche de ton build de \(old.executable)…", "Looking for your build of \(old.executable)…")
-        let tag = await loader.origin(of: old, source, in: list, macOS: macOS)
-        found[key] = tag ?? ""
-        defaults.set(found, forKey: "builds")
-        return tag
+        var found = defaults.data(forKey: "origins").flatMap { try? JSONDecoder().decode([String: Kept].self, from: $0) } ?? [:]
+        if let kept = found[key] { return kept.origin }
+        busy = L("Reconnaissance de \(old.executable)…", "Recognizing \(old.executable)…")
+        var origin: Origin?
+        if let product = source.product {
+            let latest = try? await dortania().products[product]?.offer
+            origin = await loader.origin(of: old, source, in: list, builds: latest.map { [$0] } ?? [], macOS: macOS)
+            if origin == nil {
+                if oldBuilds == nil { oldBuilds = try? await Downloader.get(Dortania.historyAddress) }
+                let builds = oldBuilds.map { Dortania.history($0, product: product, version: old.version) } ?? []
+                origin = await loader.origin(of: old, source, in: [], builds: builds, macOS: macOS)
+            }
+        } else {
+            origin = await loader.origin(of: old, source, in: list, macOS: macOS)
+        }
+        // Sans réseau, rien n'est conclu.
+        if origin != nil || !list.isEmpty {
+            found[key] = Kept(origin: origin)
+            save(found, "origins")
+        }
+        return origin
     }
 
     /// Ce qui a changé depuis la version installée.
@@ -321,12 +348,13 @@ final class Model: ObservableObject {
                         item.published = new.version
                         item.status = verdict == .same ? .upToDate : verdict == .newer ? .newer : .update
                         item.publishedBuild = offer.tag
-                        if verdict == .same { item.build = offer.tag }
-                        else if source.channel != .build, old.version == new.version || source.pinned != nil {
+                        item.publishedVariant = source.variant
+                        item.origin = await origin(of: old, source, offered: verdict == .same ? offer : nil, macOS: macOS)
+                        if verdict != .same, old.version == new.version || source.pinned != nil, item.origin?.variant == source.variant,
+                           let list = try? await releases(source).map(\.tag_name), let mine = item.build.flatMap(list.firstIndex),
+                           let theirs = list.firstIndex(of: offer.tag) {
                             // Même numéro : c'est l'ordre de publication qui dit lequel est le plus récent.
-                            item.build = await build(of: old, source, macOS: macOS)
-                            if let list = try? await releases(source).map(\.tag_name), let mine = item.build.flatMap(list.firstIndex),
-                               let theirs = list.firstIndex(of: offer.tag) { item.status = theirs > mine ? .newer : .update }
+                            item.status = theirs > mine ? .newer : .update
                         }
                     } catch let error as Ambiguous { item.status = .choose(error.files) }
                     catch { item.status = .failed(error.localizedDescription) }
@@ -360,10 +388,21 @@ final class Model: ObservableObject {
                  "Update \(app) first: you have \(version), these kexts go with \(wanted).")
     }
 
+    // MARK: Choix des mises à jour
+
+    /// Les kexts d'une carte qui ont une mise à jour.
+    func updatable(_ row: Row) -> [String] { row.kexts.filter { $0.status == .update }.map(\.bundle) }
+
+    /// Cocher un kext coche ceux du même dépôt, faits pour aller ensemble. Chacun peut ensuite être décoché.
+    func select(_ bundle: String, in row: Row, _ on: Bool) {
+        if on { selected.formUnion(updatable(row)) } else { selected.remove(bundle) }
+    }
+    func selectAll(_ on: Bool) { selected = on ? Set(updates.flatMap(updatable)) : [] }
+
     // MARK: Installation
 
     /// `goBack` : installer aussi une version plus ancienne que celle de l'EFI, demandé exprès.
-    func install(_ chosen: [Row], goBack: Bool = false) async {
+    func install(_ chosen: [Row], only bundles: Set<String>, goBack: Bool = false) async {
         guard busy == nil, let partition, !chosen.isEmpty else { return }
         busy = L("Installation…", "Installing…")
         do {
@@ -372,7 +411,7 @@ final class Model: ObservableObject {
             var items: [(bundle: String, new: Kext)] = []
             for row in chosen {
                 guard let offer = row.offer else { continue }
-                for old in kexts where row.kexts.contains(where: { $0.bundle == old.bundle && ($0.status == .update || goBack && $0.status == .newer) }) {
+                for old in kexts where bundles.contains(old.bundle) && row.kexts.contains(where: { $0.bundle == old.bundle && ($0.status == .update || goBack && $0.status == .newer) }) {
                     let macOS = config.macOS(for: old.bundle, current: MacOS.current)
                     items.append((old.bundle, try await loader.kext(old.executable, of: row.source, in: offer, macOS: macOS)))
                 }
@@ -380,6 +419,7 @@ final class Model: ObservableObject {
             guard !items.isEmpty else { busy = nil; return }
             try stage(items, in: stageFolder, config: config, installed: kexts)
             try await place(partition)
+            selected.subtract(bundles)
             busy = nil
             await check()
         } catch { busy = nil; show(error) }
@@ -447,12 +487,17 @@ final class Model: ObservableObject {
                 if let i = sources.firstIndex(where: { $0.product == product }) { sources[i].kexts.append(old.executable); continue }
                 let build = try? await dortania().products[product]?.offer
                 let list = (try? await releases(Source(repo: repo, kexts: []))) ?? []
-                sources.append(await loader.detectUsual(old, product: product, build: build, releases: list, macOS: macOS))
+                var source = await loader.detectUsual(old, product: product, build: build, releases: list, macOS: macOS)
+                if let origin = await origin(of: old, source, offered: nil, macOS: macOS) {
+                    source.channel = origin.channel
+                    source.variant = origin.variant
+                }
+                sources.append(source)
                 refreshRows()
                 continue
             }
-            var candidates = Known.repos(for: old.executable).compactMap(Source.parse)
-            if candidates.isEmpty { candidates = await Downloader.search(old.executable) }
+            var candidates = Array(Known.repos(for: old.executable).compactMap(Source.parse).prefix(4))
+            if candidates.isEmpty { candidates = await Downloader.guesses(old.executable) }
             guard let found = await loader.detect(old, among: candidates, releases: { try await self.releases($0) }, macOS: macOS) else { continue }
             if let i = sources.firstIndex(where: { $0.id == found.source.id }) { sources[i].kexts.append(old.executable) }
             else { sources.insert(found.source, at: 0) }
