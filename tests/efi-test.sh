@@ -93,7 +93,20 @@ rm "$T/bin/mv"
 echo "<!-- modifié -->" >> "$T/disk0s1/EFI/OC/config.plist"
 ok "config.plist modifié entre-temps : refus" '! opencore "$O" "$T/soc4" 2>"$T/err" && grep -q "config.plist a changé" "$T/err"'
 cp "$T/origine/OC/config.plist" "$T/disk0s1/EFI/OC/config.plist"
-ok "fichier absent de l'EFI : jamais ajouté" 'mkdir -p "$T/plus/OC/Drivers"; echo x > "$T/plus/OC/Drivers/Inconnu.efi"; ! opencore "$T/plus" "$T/soc5" 2>/dev/null && [ ! -e "$T/disk0s1/EFI/OC/Drivers/Inconnu.efi" ]'
+G=OC/Resources/Image/Acidanthera/GoldenGate/CapsLock.icns
+mkdir -p "$O/$(dirname "$G")"; echo icns > "$O/$G"
+rm -f "$T/n"; sed 's/-eq 6/-eq 9/' > "$T/bin/mv" <<'X'
+#!/bin/bash
+n=$(( $(cat "$FAKE/n" 2>/dev/null || echo 0) + 1 )); echo $n > "$FAKE/n"
+[ $n -eq 6 ] && { echo "panne simulée" >&2; exit 1; }
+exec /bin/mv "$@"
+X
+chmod +x "$T/bin/mv"
+ok "panne après l'ajout d'une image : elle est retirée, tout est remis" '! opencore "$O" "$T/soc6" >/dev/null 2>&1 && diff -r "$T/origine" "$T/disk0s1/EFI"'
+rm "$T/bin/mv"
+ok "image exigée par OpenCanopy ajoutée" 'opencore "$O" "$T/soc7" >/dev/null && cmp "$O/$G" "$T/disk0s1/EFI/$G"'
+rm -rf "$T/disk0s1/EFI"; cp -R "$T/origine" "$T/disk0s1/EFI"
+ok "driver absent de l'EFI : jamais ajouté" 'mkdir -p "$T/plus/OC/Drivers"; echo x > "$T/plus/OC/Drivers/Inconnu.efi"; ! opencore "$T/plus" "$T/soc5" 2>/dev/null && [ ! -e "$T/disk0s1/EFI/OC/Drivers/Inconnu.efi" ]'
 rm -f "$T"/*.on
 ok "monter : partition trouvée et laissée montée" '[ "$(bash "$S" mount auto)" = PART=disk0s1 ] && [ -f "$T/disk0s1.on" ]'
 ok "monter deux fois : sans effet" '[ "$(bash "$S" mount disk0s1)" = PART=disk0s1 ] && [ -f "$T/disk0s1.on" ]'

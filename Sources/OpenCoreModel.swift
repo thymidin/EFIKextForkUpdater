@@ -9,6 +9,8 @@ struct OCState {
     var installed: String?
     var status: Status = .unknown
     var changelog = ""
+    /// Images exigées par OpenCanopy et absentes de l'EFI.
+    var missing: [String] = []
     var plan: OCPlan?
 }
 
@@ -71,7 +73,8 @@ extension Model {
             let modules = package.modules(current: ocCurrent, config: try PlistText(Data(contentsOf: ocCurrent.appendingPathComponent("OC/config.plist"))))
             let version = String(offer.tag.split(separator: " ").first ?? "")
             let current = exact.map { String($0.tag.split(separator: " ").first ?? "") } ?? running?.version
-            if modules.filter(\.required).allSatisfy(\.same) { state.status = .upToDate }
+            state.missing = try await canopy(offer).missing(current: ocCurrent, config: PlistText(Data(contentsOf: ocCurrent.appendingPathComponent("OC/config.plist"))))
+            if modules.filter(\.required).allSatisfy(\.same) { state.status = state.missing.isEmpty ? .upToDate : .update }
             else if let current, versionIsNewer(current, than: version) { state.status = .newer }
             else { state.status = .update }
             state.changelog = await changelog(ocSource, offer, installed: current ?? "0", build: nil)
@@ -107,6 +110,10 @@ extension Model {
             guard obstacles.isEmpty else { throw Problem(obstacles.joined(separator: "\n")) }
             let data = try Data(contentsOf: config)
             var modules = package.modules(current: current, config: try PlistText(data))
+            // Un nouvel OpenCanopy peut exiger de nouvelles images. Sans elles, le sélecteur passerait en mode texte : on n'installe pas.
+            for path in try await canopy(offer).missing(current: current, config: try PlistText(data)) {
+                modules.append(OCModule(path: path, group: .resources, required: true, same: false, file: try await image(path), isNew: true))
+            }
             // Drivers et images publiés à part. Sans réseau, ils ne sont pas proposés.
             if let tree = try? await Downloader.get("https://api.github.com/repos/\(OCBinaryData.repo)/git/trees/master?recursive=1") {
                 modules += await Task.detached { OCBinaryData.modules(current: current, tree: tree) }.value
@@ -125,15 +132,31 @@ extension Model {
         }.value
     }
 
-    /// La documentation de cette version précise.
-    private func manual(_ offer: Offer) async throws -> OCManual {
+    /// Un fichier du code d'OpenCore, à la version précise qui est proposée.
+    private func source(_ path: String, _ offer: Offer) async throws -> String {
         let tag = openCore.channel == .build ? (offer.url as NSString).lastPathComponent : offer.tag
-        let file = loader.cache.appendingPathComponent("Configuration-\(tag.replacingOccurrences(of: "/", with: "_")).tex")
-        if let kept = try? String(contentsOf: file, encoding: .utf8) { return OCManual(kept) }
-        let data = try await Downloader.get("https://raw.githubusercontent.com/acidanthera/OpenCorePkg/\(tag)/Docs/Configuration.tex")
+        let file = loader.cache.appendingPathComponent("OpenCore-" + (tag + "-" + path).replacingOccurrences(of: "/", with: "_"))
+        if let kept = try? String(contentsOf: file, encoding: .utf8) { return kept }
+        let data = try await Downloader.get("https://raw.githubusercontent.com/acidanthera/OpenCorePkg/\(tag)/\(path)")
         try? files.createDirectory(at: loader.cache, withIntermediateDirectories: true)
         try? data.write(to: file)
-        return OCManual(String(decoding: data, as: UTF8.self))
+        return String(decoding: data, as: UTF8.self)
+    }
+    private func manual(_ offer: Offer) async throws -> OCManual { OCManual(try await source("Docs/Configuration.tex", offer)) }
+    private func canopy(_ offer: Offer) async throws -> OCCanopy {
+        try await OCCanopy(source: source("Platform/OpenCanopy/GuiApp.c", offer), header: source("Platform/OpenCanopy/GuiApp.h", offer))
+    }
+
+    private func image(_ path: String) async throws -> URL {
+        let folder = support.appendingPathComponent("Work/images"), file = folder.appendingPathComponent(path.replacingOccurrences(of: "/", with: "_"))
+        try files.createDirectory(at: folder, withIntermediateDirectories: true)
+        for address in OCCanopy.addresses(path) {
+            guard let data = try? await Downloader.get(address), data.count > 16, !path.hasSuffix(".icns") || data.starts(with: Data("icns".utf8)) else { continue }
+            try data.write(to: file)
+            return file
+        }
+        throw Problem(L("Le nouvel OpenCanopy exige \(path), introuvable. Sans elle, le sélecteur passerait en mode texte : rien n'est installé.",
+                        "The new OpenCanopy needs \(path), which can't be found. Without it the picker would fall back to text: nothing is installed."))
     }
 
     private func difference(_ old: Data, _ new: Data) async -> String {
@@ -207,6 +230,7 @@ extension Model {
             let from = stageFolder.appendingPathComponent(path), to = ocCurrent.appendingPathComponent(path)
             var isFolder: ObjCBool = false
             guard files.fileExists(atPath: from.path, isDirectory: &isFolder), !isFolder.boolValue else { continue }
+            try? files.createDirectory(at: to.deletingLastPathComponent(), withIntermediateDirectories: true)
             try? files.removeItem(at: to)
             try files.copyItem(at: from, to: to)
             if path == "OC/config.plist" {

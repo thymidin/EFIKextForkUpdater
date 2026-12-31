@@ -42,6 +42,11 @@ struct OpenCoreCard: View {
                 Spacer(minLength: 0)
             }
             .font(.callout)
+            if !state.missing.isEmpty, state.status == .update {
+                Label(L("Il manque \(state.missing.count) images exigées par OpenCanopy : sans elles, le sélecteur passe en mode texte. La mise à jour les ajoute.",
+                        "\(state.missing.count) images that OpenCanopy needs are missing: without them the picker falls back to text. The update adds them."),
+                      systemImage: "exclamationmark.triangle.fill").font(.callout).foregroundStyle(.orange)
+            }
             if case .failed(let text) = state.status { Text(text).font(.callout).foregroundStyle(.red).textSelection(.enabled) }
         }
         .disabled(model.busy != nil)
@@ -59,7 +64,7 @@ struct OpenCoreSheet: View {
     @State private var acceptsLosses = false
     @State private var showsDiff = false
 
-    private func modules(_ group: OCModule.Group) -> [OCModule] { plan.modules.filter { $0.group == group && !$0.same } }
+    private func modules(_ group: OCModule.Group) -> [OCModule] { plan.modules.filter { $0.group == group && !$0.same && !$0.required } }
     private var usesConfig: Bool { plan.updatesConfig || plan.configIsRequired }
     private var isReady: Bool { plan.changesSomething && hasKey && (plan.losses.isEmpty || acceptsLosses) && model.busy == nil }
 
@@ -73,7 +78,7 @@ struct OpenCoreSheet: View {
                             Image(systemName: module.same ? "checkmark" : "arrow.triangle.2.circlepath").foregroundStyle(module.same ? .green : .blue)
                             Text(module.path)
                             Spacer()
-                            Text(module.same ? L("déjà à jour", "already up to date") : L("à remplacer", "to replace")).foregroundStyle(.secondary)
+                            Text(module.same ? L("déjà à jour", "already up to date") : module.isNew ? L("image exigée, à ajouter", "needed image, to add") : L("à remplacer", "to replace")).foregroundStyle(.secondary)
                         }
                     }
                 }

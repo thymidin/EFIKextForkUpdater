@@ -631,6 +631,8 @@ struct OCModule: Identifiable, Equatable {
     var file: URL?
     var address: String?
     var sha: String?
+    /// Absent de l'EFI, et exigé par la nouvelle version.
+    var isNew = false
     var id: String { path }
 }
 
@@ -727,6 +729,61 @@ struct OCPackage {
             }
         }
         return list
+    }
+}
+
+/// Les images sans lesquelles OpenCanopy renonce et laisse place au mode texte. La liste change d'une version à l'autre :
+/// elle est lue dans son code, à la version exacte qui sera installée.
+struct OCCanopy {
+    var icons: [String]
+    var labels: [String]
+
+    init(source: String, header: String) throws {
+        func names(_ prefix: String) -> [String: String] {
+            let regex = try! NSRegularExpression(pattern: #"\[(\#(prefix)_\w+)\]\s*=\s*"([^"]+)""#)
+            return regex.matches(in: source, range: NSRange(source.startIndex..., in: source)).reduce(into: [:]) { list, m in
+                if let key = Range(m.range(at: 1), in: source), let name = Range(m.range(at: 2), in: source) { list[String(source[key])] = String(source[name]) }
+            }
+        }
+        let known = names("ICON")
+        guard let start = header.range(of: "ICON_CURSOR,"), let end = header.range(of: "ICON_NUM_MANDATORY", range: start.lowerBound..<header.endIndex) else {
+            throw Problem(L("Images exigées par OpenCanopy introuvables dans son code.", "Could not find the images OpenCanopy needs in its code."))
+        }
+        let keys = header[start.lowerBound..<end.lowerBound].split(whereSeparator: { !$0.isLetter && !$0.isNumber && $0 != "_" }).map(String.init)
+        icons = []
+        for key in keys where key != "ICON_NUM_SYS" {
+            guard let name = known[key] else { throw Problem("OpenCanopy : \(key)") }
+            if !icons.contains(name) { icons.append(name) }
+        }
+        labels = names("LABEL").values.sorted()
+        guard icons.count > 10, icons.contains("HardDrive"), labels.count > 8 else { throw Problem("OpenCanopy : \(icons)") }
+        icons.append("ExtHardDrive")  // Sans elle, l'icône de disque est refusée.
+    }
+
+    /// Les images absentes de l'EFI, thème par thème. Vide si OpenCanopy n'est pas utilisé.
+    func missing(current: URL, config: PlistText) -> [String] {
+        let files = FileManager.default, misc = config.root["Misc"]?["Boot"]
+        let drivers = config.root["UEFI"]?["Drivers"]?.items ?? []
+        let isUsed = drivers.contains { ($0["Path"]?.text ?? $0.text).lowercased().hasSuffix("opencanopy.efi") && ($0.tag == "string" || $0["Enabled"]?.tag == "true") }
+        guard isUsed, misc?["PickerMode"]?.text == "External" else { return [] }
+        let images = current.appendingPathComponent("OC/Resources/Image")
+        func folders(_ url: URL) -> [String] { ((try? files.contentsOfDirectory(atPath: url.path)) ?? []).filter { !$0.hasPrefix(".") }.sorted() }
+        var themes = folders(images).flatMap { vendor in folders(images.appendingPathComponent(vendor)).map { vendor + "/" + $0 } }
+            .filter { files.fileExists(atPath: images.appendingPathComponent($0 + "/Cursor.icns").path) }
+        let chosen = misc?["PickerVariant"]?.text ?? "Auto"
+        let active = ["Auto", "Default", ""].contains(chosen) ? "Acidanthera/GoldenGate" : chosen.replacingOccurrences(of: "\\", with: "/")
+        if !themes.contains(where: { $0.lowercased() == active.lowercased() }) { themes.append(active) }
+        let wanted = themes.flatMap { theme in icons.map { "OC/Resources/Image/\(theme)/\($0).icns" } }
+            + labels.flatMap { ["OC/Resources/Label/\($0).lbl", "OC/Resources/Label/\($0).l2x"] }
+        return wanted.filter { !files.fileExists(atPath: current.appendingPathComponent($0).path) }
+    }
+
+    /// Où trouver une image : dans le même thème d'OcBinaryData, sinon dans GoldenGate.
+    static func addresses(_ path: String) -> [String] {
+        let root = "https://raw.githubusercontent.com/\(OCBinaryData.repo)/master/", inside = String(path.dropFirst(3))
+        var list = [inside]
+        if inside.hasPrefix("Resources/Image/") { list.append("Resources/Image/Acidanthera/GoldenGate/" + (inside as NSString).lastPathComponent) }
+        return list.map { root + ($0.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? $0) }
     }
 }
 

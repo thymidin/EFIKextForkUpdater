@@ -14,6 +14,7 @@ All notable changes to EFIKextForkUpdater. Each release's notes on GitHub are ta
 - Compares the kexts themselves, because forks often keep the same version number from one build to the next.
 - Replaces kexts in one click, after a backup, and can put the older ones back. Any kext can be left out of updates.
 - Updates OpenCore: the files that must match it are replaced together, the others are optional.
+- Adds the picker images that a new OpenCanopy requires. Without them, OpenCore falls back to a text menu.
 - Adapts config.plist to the new OpenCore version. Only the keys that OpenCore's own ocvalidate reports are added or removed, new keys get the value OpenCore already uses when they are missing, and nothing is installed unless ocvalidate accepts the result.
 - Dev builds: what GitHub Actions compiled from the latest commits, and ChefKiss nightlies.
 - Updating kexts never changes config.plist. Shows which boot-args the release notes mention, and whether you have them.

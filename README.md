@@ -151,7 +151,7 @@ These are recognized on their own, with their original author, their forks and t
 Choose **Release** or **Latest build**, then **Prepare the update…**. Nothing is written until you have seen everything:
 
 - **Required files** are replaced together, because OpenCore needs them to be the same version: `OpenCore.efi`, `BOOTx64.efi` (only if it is OpenCore's, never Windows'), `OpenRuntime.efi` and the OpenCore drivers you use.
-- **Optional files** are yours to check: other drivers, tools, `HfsPlus.efi`, picker images. The app only replaces files you already have.
+- **Optional files** are yours to check: other drivers, tools, `HfsPlus.efi`, picker images. The app only replaces files you already have, with one exception: images that the new OpenCanopy cannot start without are added. The list is read from its code, for that exact version.
 - **config.plist** is adapted to the new version:
   - [ocvalidate](https://github.com/acidanthera/OpenCorePkg/tree/master/Utilities/ocvalidate), OpenCore's own checker, says which keys are missing or gone. Only those are added or removed. If it has nothing to say, the file is not touched.
   - A new key gets its *Failsafe* value from OpenCore's documentation, which is what OpenCore already does when the key is missing. So nothing changes in how your PC boots. You can pick the sample value instead.

@@ -9,7 +9,7 @@ set -eu
 export LC_ALL=C COPYFILE_DISABLE=1
 OC_GUID=4D1FDA02-38C7-4A6A-9CC6-4BCCA8B30102
 if [ "$(uname)" = Darwin ]; then CP="cp -RX"; else CP="cp -R"; fi
-PART="" MNT="" MOUNTED="" SWAPPED="" KX="" NEW="" OLD=""
+PART="" MNT="" MOUNTED="" SWAPPED="" ADDED="" KX="" NEW="" OLD=""
 
 die() { echo "$*" >&2; exit 1; }
 mount_point() { diskutil info "$1" | sed -n 's/^ *Mount Point: *//p' | head -n 1; }
@@ -60,6 +60,8 @@ rollback() {
             if [ -e "$OLD/$name" ]; then
                 rm -rf "${KX:?}/${name:?}"
                 mv "$OLD/$name" "$KX/$name"
+            elif printf '%s' "$ADDED" | grep -Fxq -- "$name"; then
+                rm -f "${KX:?}/${name:?}"
             fi
         done
         echo "Les anciens fichiers ont été remis en place.|The previous files were put back." >&2
@@ -114,9 +116,14 @@ opencore)
     [ -n "$LIST" ] || die "Rien à installer.|Nothing to install."
 
     # 1. L'EFI est celle qui a été lue et vérifiée.
+    #    Seules des images du sélecteur peuvent être ajoutées : un nouvel OpenCanopy peut en exiger.
     while IFS= read -r f; do
-        [ -f "$KX/$f" ] || die "$f n'est plus dans l'EFI.|$f is no longer in the EFI."
         [ -s "$STAGE/$f" ] || die "$f est vide.|$f is empty."
+        if [ ! -e "$KX/$f" ] && [ ! -e "$SEEN/$f" ]; then
+            case "$f" in OC/Resources/Image/*|OC/Resources/Label/*) ADDED="$ADDED$f
+"; continue ;; esac
+        fi
+        [ -f "$KX/$f" ] || die "$f n'est plus dans l'EFI.|$f is no longer in the EFI."
         cmp -s "$SEEN/$f" "$KX/$f" || die "$f a changé depuis la dernière lecture : relis l'EFI.|$f changed since the last read: read the EFI again."
     done <<< "$LIST"
 
@@ -128,7 +135,9 @@ opencore)
             diff -r "$KX/$d" "$BACKUP/EFI/$d" >/dev/null || die "La sauvegarde de EFI/$d est incomplète.|The backup of EFI/$d is incomplete."
         fi
     done
-    while IFS= read -r f; do mkdir -p "$BACKUP/opencore/$(dirname "$f")"; cp "$KX/$f" "$BACKUP/opencore/$f"; done <<< "$LIST"
+    while IFS= read -r f; do
+        if [ -f "$KX/$f" ]; then mkdir -p "$BACKUP/opencore/$(dirname "$f")"; cp "$KX/$f" "$BACKUP/opencore/$f"; fi
+    done <<< "$LIST"
     chown -R "$OWNER" "$BACKUP"; chmod -R go-rwx "$BACKUP"
 
     # 3. Copie à côté des fichiers actuels, relue. Rien n'a encore changé à ce stade.
@@ -147,7 +156,7 @@ opencore)
     while IFS= read -r f; do
         SWAPPED="$SWAPPED$f
 "
-        mv "$KX/$f" "$OLD/$f"
+        if [ -e "$KX/$f" ]; then mv "$KX/$f" "$OLD/$f"; else mkdir -p "$KX/$(dirname "$f")"; fi
         mv "$NEW/$f" "$KX/$f"
     done <<< "$LIST"
     while IFS= read -r f; do

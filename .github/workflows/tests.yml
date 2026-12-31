@@ -32,6 +32,7 @@ jobs:
           eval "$(python3 -c 'import json;v=json.load(open("latest.json"))["OpenCorePkg"]["versions"][0];print("ZIP="+v["links"]["release"]);print("SHA="+v["commit"]["sha"])')"
           curl -sSfL -o oc.zip "$ZIP" && ditto -x -k oc.zip oc
           curl -sSfL -o conf.tex "https://raw.githubusercontent.com/acidanthera/OpenCorePkg/$SHA/Docs/Configuration.tex"
+          for f in GuiApp.c GuiApp.h; do curl -sSfL -o $f "https://raw.githubusercontent.com/acidanthera/OpenCorePkg/$SHA/Platform/OpenCanopy/$f"; done
           for v in 0.7.2 0.8.0 0.9.3 1.0.0 1.0.6; do curl -sSfL -o "s$v.plist" "https://raw.githubusercontent.com/acidanthera/OpenCorePkg/$v/Docs/Sample.plist"; done
           xcrun swiftc -swift-version 5 -O -o octests "$GITHUB_WORKSPACE/Sources/Core.swift" "$GITHUB_WORKSPACE/Sources/OpenCore.swift" "$GITHUB_WORKSPACE/tests/opencore/main.swift"
           ./octests oc conf.tex ninkear/EFI/OC/config.plist ninkear/EFI s*.plist
