@@ -2,6 +2,19 @@
 
 All notable changes to EFIKextForkUpdater. Each release's notes on GitHub are taken from this file.
 
+## [0.2.0] - 2026-12-31
+
+### Added
+- Updates OpenCore: the files that must match it are replaced together, the others are optional.
+- Adds the picker images that a new OpenCanopy requires. Without them, OpenCore falls back to a text menu.
+- Adapts config.plist to the new OpenCore version. Only the keys that OpenCore's own ocvalidate reports are added or removed, new keys get the value OpenCore already uses when they are missing, and nothing is installed unless ocvalidate accepts the result.
+- Dev builds: what GitHub Actions compiled from the latest commits, and ChefKiss nightlies.
+- Updates itself while its window is closed, after checking the file. This can be turned off.
+- More known repositories and forks.
+
+### Changed
+- Updating kexts still never changes config.plist. Only an OpenCore update can, after showing you the changes.
+
 ## [0.1.0] - 2026-12-27
 
 ### Added
@@ -13,11 +26,7 @@ All notable changes to EFIKextForkUpdater. Each release's notes on GitHub are ta
 - Variant: Release, Research Release or Debug, when the repository publishes them.
 - Compares the kexts themselves, because forks often keep the same version number from one build to the next.
 - Replaces kexts in one click, after a backup, and can put the older ones back. Any kext can be left out of updates.
-- Updates OpenCore: the files that must match it are replaced together, the others are optional.
-- Adds the picker images that a new OpenCanopy requires. Without them, OpenCore falls back to a text menu.
-- Adapts config.plist to the new OpenCore version. Only the keys that OpenCore's own ocvalidate reports are added or removed, new keys get the value OpenCore already uses when they are missing, and nothing is installed unless ocvalidate accepts the result.
-- Dev builds: what GitHub Actions compiled from the latest commits, and ChefKiss nightlies.
-- Updating kexts never changes config.plist. Shows which boot-args the release notes mention, and whether you have them.
+- Never changes config.plist. Shows which boot-args the release notes mention, and whether you have them.
 - Checks Lilu's version, OpenCore Vault and the kext's layout before installing.
 - When the version number stays the same, finds which release your kext comes from and shows it: pre-release.2 → pre-release.4. A menu lists every version, so you can pick one.
 - Recognizes the exact build of each kext from an index updated every day: original or fork, channel and variant. The index and the list of repositories are on GitHub, so they grow without a new version of the app.
@@ -25,5 +34,4 @@ All notable changes to EFIKextForkUpdater. Each release's notes on GitHub are ta
 - Check the kexts you want, and update only those.
 - Lists the known repositories of each kext, forks included, and searches GitHub for more.
 - Mounts, opens and unmounts the EFI partition, from the window or the menu bar.
-- Updates itself while its window is closed, after checking the file. This can be turned off.
 - Works within GitHub's hourly limit: asks the API only when a repository has published something, and reads the website when the API refuses.
