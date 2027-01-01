@@ -2,6 +2,12 @@
 
 All notable changes to EFIKextForkUpdater. Each release's notes on GitHub are taken from this file.
 
+## [0.2.1] - 2027-01-01
+
+### Fixed
+- A kext removed from the EFI by hand no longer stays in the list. Its settings are kept in case it comes back.
+- “Check now” reads the EFI again first, instead of relying on the last read. No password is needed when the EFI is already mounted.
+
 ## [0.2.0] - 2026-12-31
 
 ### Added

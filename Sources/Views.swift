@@ -178,7 +178,7 @@ struct MainView: View {
                 Text(L("Vérifié le ", "Checked ") + date.formatted(.dateTime.day().month().hour().minute())).foregroundStyle(.secondary)
             }
             Spacer()
-            Button(L("Vérifier", "Check now")) { Task { await model.check() } }.disabled(model.busy != nil)
+            Button(L("Vérifier", "Check now")) { Task { await model.recheck() } }.disabled(model.busy != nil)
             if !model.updates.isEmpty {
                 let all = model.selected.count == model.updates.flatMap(model.updatable).count
                 Button(all ? L("Tout décocher", "Uncheck all") : L("Tout cocher", "Check all")) { model.selectAll(!all) }.disabled(model.busy != nil)

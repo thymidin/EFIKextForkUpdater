@@ -107,7 +107,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
 
     @objc private func checkNow() {
         showWindow()
-        Task { await model.check() }
+        Task { await model.recheck() }
     }
 
     @objc func showWindow() {

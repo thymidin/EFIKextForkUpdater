@@ -153,15 +153,34 @@ final class Model: ObservableObject {
 
     // MARK: Lecture de l'EFI
 
-    func readEFI(from chosen: String? = nil) async {
+    /// Le bouton « Vérifier » : relit d'abord l'EFI, qui a pu être modifiée à la main.
+    func recheck() async {
+        if hasRead { await readEFI(checksAnyway: true) } else { await check() }
+    }
+
+    /// EFI déjà montée et lisible : pas besoin du mot de passe.
+    private func scanMounted(_ out: URL) async -> String? {
+        await refreshMount()
+        guard let partition, let efiMount, files.isReadableFile(atPath: efiMount + "/EFI/OC/Kexts") else { return nil }
+        let arguments = ["-c", Embedded.efi, "efi.sh", "scan", out.path, partition, String(getuid())]
+        let text = await Task.detached { try? launch("/bin/bash", arguments) }.value
+        if text == nil { try? files.removeItem(at: out) }
+        return text
+    }
+
+    /// `checksAnyway` : si le mot de passe est refusé, vérifie quand même avec la dernière lecture.
+    func readEFI(from chosen: String? = nil, checksAnyway: Bool = false) async {
         guard busy == nil else { return }
         busy = L("Lecture de l'EFI…", "Reading the EFI…")
         let out = support.appendingPathComponent("EFI-new")
         try? files.removeItem(at: out)
         do {
-            let text = try await Root.run(["scan", out.path, chosen ?? partition ?? "auto", String(getuid())],
+            let text: String
+            if chosen == nil, let read = await scanMounted(out) { text = read } else {
+                text = try await Root.run(["scan", out.path, chosen ?? partition ?? "auto", String(getuid())],
                                           reason: L("EFIKextForkUpdater veut lire les kexts de ta partition EFI.",
                                                     "EFIKextForkUpdater wants to read the kexts on your EFI partition."))
+            }
             partition = Root.value("PART", in: text)
             try? files.removeItem(at: snapshot)
             try files.moveItem(at: out, to: snapshot)
@@ -177,7 +196,9 @@ final class Model: ObservableObject {
                 choices = text[range.upperBound...].split(whereSeparator: \.isWhitespace).map(String.init).filter { $0.hasPrefix("disk") }
             } else if chosen == nil, partition != nil, !(error is CancellationError) {
                 partition = nil  // Les numéros de disque changent d'un démarrage à l'autre.
-                await readEFI()
+                await readEFI(checksAnyway: checksAnyway)
+            } else if checksAnyway, error is CancellationError {
+                await check()
             } else {
                 show(error)
             }
@@ -252,7 +273,9 @@ final class Model: ObservableObject {
         let kexts = installedKexts()
         if only == nil, let config { await follow(kexts, config: config) }
         busy = L("Recherche des versions…", "Looking for versions…")
-        for source in sources where only == nil || only == source.id {
+        if only == nil { refreshRows() }
+        let shown = Set(rows.map(\.id))
+        for source in sources where only == nil ? shown.contains(source.id) : only == source.id {
             set(source.id) { $0.source = source; $0.status = .checking }
             let row = await examine(source, config: config, kexts: kexts)
             set(source.id) { $0 = row }
@@ -588,7 +611,9 @@ final class Model: ObservableObject {
     }
 
     private func refreshRows() {
-        rows = sources.map { source in
+        // Un kext retiré de l'EFI n'est plus affiché. Ses réglages sont gardés, au cas où il reviendrait.
+        let present = Set(installedKexts().map(\.executable))
+        rows = sources.filter { !hasRead || $0.kexts.contains(where: present.contains) }.map { source in
             guard var row = rows.first(where: { $0.id == source.id }) else { return Row(source: source) }
             row.source = source
             return row
