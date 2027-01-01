@@ -58,12 +58,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
             && event?.paramDescriptor(forKeyword: AEKeyword(keyAEPropData))?.enumCodeValue == OSType(keyAELaunchedAsLogInItem)
         // Relancée après s'être mise à jour seule : pas de fenêtre.
         let quietly = CommandLine.arguments.contains("--quietly")
-        if !atLogin && !quietly { showWindow() }
+        // À l'ouverture, showWindow relit l'EFI. En arrière-plan, l'appli ne demande jamais de mot de passe.
+        if !atLogin && !quietly { showWindow() } else { Task { await model.check(notify: true) } }
 
         timer = Timer.scheduledTimer(withTimeInterval: 6 * 3600, repeats: true) { _ in
             Task { @MainActor in await Model.shared.check(notify: true) }
         }
-        Task { await model.check(notify: atLogin || quietly) }
     }
 
     private func showCount() {
@@ -106,8 +106,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
     @objc private func openEFI() { model.openEFI() }
 
     @objc private func checkNow() {
-        showWindow()
-        Task { await model.recheck() }
+        if model.windowIsOpen { Task { await model.recheck() } } else { showWindow() }
     }
 
     @objc func showWindow() {
@@ -121,11 +120,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
             new.center()
             window = new
         }
+        if !model.windowIsOpen { Task { await model.opened() } }
         model.windowIsOpen = true
         NSApp.setActivationPolicy(.regular)
         window?.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
     }
+
+    func windowDidBecomeKey(_ notification: Notification) { Task { await model.cameBack() } }
 
     func windowWillClose(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory)

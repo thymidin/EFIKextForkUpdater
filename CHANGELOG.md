@@ -2,6 +2,16 @@
 
 All notable changes to EFIKextForkUpdater. Each release's notes on GitHub are taken from this file.
 
+## [0.2.2] - 2027-01-01
+
+### Changed
+- The EFI is read again each time the app is opened, with your password. “Read again…” is gone.
+- While the EFI is mounted, changes made by hand show up when you come back to the window, without a password.
+- If the password is refused, the app says that the list may be out of date.
+
+### Fixed
+- Tries again when macOS is slow to let go of the EFI, instead of leaving it mounted.
+
 ## [0.2.1] - 2027-01-01
 
 ### Fixed

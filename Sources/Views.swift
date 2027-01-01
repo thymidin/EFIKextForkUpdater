@@ -49,6 +49,11 @@ struct MainView: View {
                         }
                     }
                 }
+                if model.hasRead, model.mayHaveChanged, model.efiMount == nil, model.busy == nil, let date = model.efiRead {
+                    Label(L("L'EFI a pu changer depuis cette liste, lue le \(date.formatted(.dateTime.day().month().hour().minute())). « Vérifier » la relit.",
+                            "The EFI may have changed since this list was read on \(date.formatted(.dateTime.day().month().hour().minute())). “Check now” reads it again."),
+                          systemImage: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+                }
                 if !model.toConfirm.isEmpty {
                     Section {
                         HStack {
@@ -100,12 +105,6 @@ struct MainView: View {
                 Section(L("Réglages", "Settings")) {
                     Toggle(L("Ouvrir à la connexion et surveiller les nouveautés", "Open at login and watch for new versions"),
                            isOn: Binding(get: { model.opensAtLogin }, set: { model.opensAtLogin = $0 }))
-                    LabeledContent(L("EFI lue", "EFI read")) {
-                        HStack {
-                            if let date = model.efiRead { Text(date, format: .dateTime.day().month().hour().minute()) }
-                            Button(L("Relire…", "Read again…")) { Task { await model.readEFI() } }
-                        }
-                    }
                     Button(L("Ajouter un dépôt…", "Add a repository…")) { adding = true }.disabled(!model.hasRead)
                     Toggle(L("Mettre l'appli à jour automatiquement", "Update the app automatically"),
                            isOn: Binding(get: { model.updatesItself }, set: { model.updatesItself = $0 }))

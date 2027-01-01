@@ -63,6 +63,9 @@ final class Model: ObservableObject {
     @Published var busy: String?
     private(set) var isWriting = false
     @Published private(set) var efiRead: Date?
+    /// L'EFI a pu changer depuis la dernière lecture : pas encore lue depuis l'ouverture, ou montée entre-temps.
+    @Published private(set) var mayHaveChanged = true
+    private var isReading = false
     @Published private(set) var lastCheck: Date?
     @Published var message: String?
     @Published var choices: [String] = []
@@ -153,9 +156,38 @@ final class Model: ObservableObject {
 
     // MARK: Lecture de l'EFI
 
-    /// Le bouton « Vérifier » : relit d'abord l'EFI, qui a pu être modifiée à la main.
-    func recheck() async {
+    /// À l'ouverture de la fenêtre : l'EFI est toujours relue, avec le mot de passe si elle n'est pas montée.
+    func opened() async {
         if hasRead { await readEFI(checksAnyway: true) } else { await check() }
+    }
+
+    /// Le bouton « Vérifier ». Démontée depuis la dernière lecture, l'EFI n'a pas pu changer : pas de mot de passe pour rien.
+    func recheck() async {
+        await refreshMount()
+        if hasRead, mayHaveChanged || efiMount != nil { await readEFI(checksAnyway: true) } else { await check() }
+    }
+
+    /// Au retour sur la fenêtre : relit l'EFI si elle est montée, sans mot de passe.
+    func cameBack() async {
+        if await rereadMounted() { await check() }
+    }
+
+    /// Vrai si l'EFI montée n'est plus celle de la dernière lecture.
+    private func rereadMounted() async -> Bool {
+        guard busy == nil, hasRead, efiMount != nil else { return false }
+        busy = L("Lecture de l'EFI…", "Reading the EFI…")
+        defer { busy = nil }
+        let out = support.appendingPathComponent("EFI-new"), old = snapshot
+        try? files.removeItem(at: out)
+        guard await scanMounted(out) != nil else { return false }
+        let same = await Task.detached { (try? launch("/usr/bin/diff", ["-rq", old.path, out.path])) != nil }.value
+        if same { try? files.removeItem(at: out) } else {
+            try? files.removeItem(at: snapshot)
+            guard (try? files.moveItem(at: out, to: snapshot)) != nil else { readSnapshotDate(); return false }
+            readSnapshotDate()
+        }
+        mayHaveChanged = false
+        return !same
     }
 
     /// EFI déjà montée et lisible : pas besoin du mot de passe.
@@ -172,6 +204,8 @@ final class Model: ObservableObject {
     func readEFI(from chosen: String? = nil, checksAnyway: Bool = false) async {
         guard busy == nil else { return }
         busy = L("Lecture de l'EFI…", "Reading the EFI…")
+        isReading = true
+        defer { isReading = false }
         let out = support.appendingPathComponent("EFI-new")
         try? files.removeItem(at: out)
         do {
@@ -186,6 +220,9 @@ final class Model: ObservableObject {
             try files.moveItem(at: out, to: snapshot)
             defaults.set(3, forKey: "snapshotFormat")
             readSnapshotDate()
+            await refreshMount()
+            isReading = false
+            mayHaveChanged = false
             busy = nil
             await check()
         } catch {
@@ -211,7 +248,10 @@ final class Model: ObservableObject {
     func refreshMount() async {
         guard let partition else { efiMount = nil; return }
         let info = await Task.detached { (try? launch("/usr/sbin/diskutil", ["info", partition])) ?? "" }.value
-        efiMount = efiMountPoint(info)
+        let now = efiMountPoint(info)
+        // Montée ou démontée par l'utilisateur, et pas par une lecture ou une installation de l'appli.
+        if now != efiMount, !isReading, !isWriting { mayHaveChanged = true }
+        efiMount = now
     }
 
     func mountEFI(from chosen: String? = nil) async {
@@ -235,6 +275,9 @@ final class Model: ObservableObject {
 
     func unmountEFI() async {
         guard busy == nil, let partition else { return }
+        // Dernière lecture avant de démonter : ce qui a été changé à la main est vu sans mot de passe.
+        let changed = await rereadMounted(), isKnown = !mayHaveChanged
+        defer { if changed { Task { await check() } } }
         busy = L("Démontage de l'EFI…", "Unmounting the EFI…")
         defer { busy = nil }
         do {
@@ -246,6 +289,7 @@ final class Model: ObservableObject {
             }
         } catch { show(error) }
         await refreshMount()
+        if isKnown, efiMount == nil { mayHaveChanged = false }
     }
 
     func openEFI() {
@@ -515,6 +559,7 @@ final class Model: ObservableObject {
         _ = try await Root.run(["install", stageFolder.path, partition, backup.path, String(getuid()), kexts.path],
                                reason: L("EFIKextForkUpdater veut remplacer des kexts sur ta partition EFI.",
                                          "EFIKextForkUpdater wants to replace kexts on your EFI partition."))
+        await refreshMount()
         for name in try files.contentsOfDirectory(atPath: stageFolder.path) where name.hasSuffix(".kext") {
             let target = kexts.appendingPathComponent(name)
             try? files.removeItem(at: target)

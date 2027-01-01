@@ -226,6 +226,7 @@ extension Model {
         defer { setWriting(false) }
         _ = try await Root.run(["opencore", stageFolder.path, partition, backup.path, String(getuid()), ocCurrent.path],
                                reason: L("EFIKextForkUpdater veut mettre à jour OpenCore sur ta partition EFI.", "EFIKextForkUpdater wants to update OpenCore on your EFI partition."))
+        await refreshMount()
         for path in (files.enumerator(atPath: stageFolder.path)?.compactMap { $0 as? String }) ?? [] {
             let from = stageFolder.appendingPathComponent(path), to = ocCurrent.appendingPathComponent(path)
             var isFolder: ObjCBool = false

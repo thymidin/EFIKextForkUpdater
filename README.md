@@ -18,7 +18,7 @@ macOS 13 or later, Intel or AMD. Download the zip from [Releases](https://github
 xattr -dr com.apple.quarantine /Applications/EFIKextForkUpdater.app
 ```
 
-Then click **Read the EFI…**. macOS asks for your password, because the EFI partition can only be mounted by an administrator.
+Then click **Read the EFI…**. macOS asks for your password, because the EFI partition can only be mounted by an administrator. After that, the app reads the EFI again each time you open it, so the list always shows what is really there.
 
 ## Supported kexts
 

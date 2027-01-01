@@ -24,7 +24,10 @@ attach() {
     [ -n "$MNT" ]
 }
 detach() {
-    if [ -n "$MOUNTED" ]; then sync; diskutil unmount "$PART" >/dev/null 2>&1 || true; fi
+    if [ -n "$MOUNTED" ]; then sync
+        # Spotlight peut la retenir un instant : ne pas la laisser montée pour autant.
+        for _ in 1 2 3; do diskutil unmount "$PART" >/dev/null 2>&1 && break; sleep 1; done
+    fi
     MOUNTED=""
 }
 has_oc() { [ -f "$MNT/EFI/OC/config.plist" ] && [ -d "$MNT/EFI/OC/Kexts" ]; }
@@ -124,7 +127,7 @@ opencore)
 "; continue ;; esac
         fi
         [ -f "$KX/$f" ] || die "$f n'est plus dans l'EFI.|$f is no longer in the EFI."
-        cmp -s "$SEEN/$f" "$KX/$f" || die "$f a changé depuis la dernière lecture : relis l'EFI.|$f changed since the last read: read the EFI again."
+        cmp -s "$SEEN/$f" "$KX/$f" || die "$f a changé depuis la dernière lecture : clique sur Vérifier.|$f changed since the last read: click Check now."
     done <<< "$LIST"
 
     # 2. Sauvegarde de tout OpenCore sur le disque, relue.
@@ -181,7 +184,7 @@ install)
         [ -d "$KX/$name" ] || die "$name n'est plus dans l'EFI.|$name is no longer in the EFI."
         # L'EFI a pu être modifiée à la main depuis la dernière lecture.
         diff -r "$SEEN/$name" "$KX/$name" >/dev/null ||
-            die "$name a changé depuis la dernière lecture : relis l'EFI.|$name changed since the last read: read the EFI again."
+            die "$name a changé depuis la dernière lecture : clique sur Vérifier.|$name changed since the last read: click Check now."
         $CP "$KX/$name" "$BACKUP/kexts/$name"
         diff -r "$KX/$name" "$BACKUP/kexts/$name" >/dev/null || die "La sauvegarde de $name est incomplète.|The backup of $name is incomplete."
     done
