@@ -193,6 +193,8 @@ final class Model: ObservableObject {
     /// EFI déjà montée et lisible : pas besoin du mot de passe.
     private func scanMounted(_ out: URL) async -> String? {
         await refreshMount()
+        // Dossier des sauvegardes encore à root : la lecture en administrateur le rend à l'utilisateur.
+        guard !files.fileExists(atPath: backupsFolder.path) || files.isWritableFile(atPath: backupsFolder.path) else { return nil }
         guard let partition, let efiMount, files.isReadableFile(atPath: efiMount + "/EFI/OC/Kexts") else { return nil }
         let arguments = ["-c", Embedded.efi, "efi.sh", "scan", out.path, partition, String(getuid())]
         let text = await Task.detached { try? launch("/bin/bash", arguments) }.value
@@ -572,6 +574,8 @@ final class Model: ObservableObject {
         let format = DateFormatter()
         format.locale = Locale(identifier: "en_US_POSIX")
         format.dateFormat = "yyyy-MM-dd HH.mm.ss"
+        // Créé ici et pas par le script, pour qu'il appartienne à l'utilisateur.
+        try? files.createDirectory(at: backupsFolder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         return backupsFolder.appendingPathComponent(format.string(from: Date()))
     }
 

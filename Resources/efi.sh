@@ -107,6 +107,9 @@ scan)
     for d in Drivers Tools; do if [ -d "$MNT/EFI/OC/$d" ]; then $CP "$MNT/EFI/OC/$d" "$OUT/EFI/OC/"; fi; done
     for d in Image Font Label; do if [ -d "$MNT/EFI/OC/Resources/$d" ]; then $CP "$MNT/EFI/OC/Resources/$d" "$OUT/EFI/OC/Resources/"; fi; done
     chown -R "$OWNER" "$OUT"
+    # Le dossier des sauvegardes a été créé par root : sans ça, l'utilisateur ne peut rien y supprimer.
+    SAVED="$(dirname "$OUT")/Backups"
+    if [ -d "$SAVED" ] && [ ! -L "$SAVED" ]; then chown -RP "$OWNER" "$SAVED" 2>/dev/null || true; fi
     echo "PART=$PART"
     ;;
 opencore)

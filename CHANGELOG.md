@@ -2,6 +2,11 @@
 
 All notable changes to EFIKextForkUpdater. Each release's notes on GitHub are taken from this file.
 
+## [0.2.4] - 2027-01-01
+
+### Fixed
+- Backups could not be deleted, neither from the app nor from Finder, and the older ones were never removed: their folder belonged to the administrator. It is given back to you the next time the EFI is read.
+
 ## [0.2.3] - 2027-01-01
 
 ### Added
