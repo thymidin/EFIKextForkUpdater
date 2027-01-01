@@ -98,9 +98,12 @@ struct MainView: View {
                                 }
                                 Spacer()
                                 Button(L("Remettre…", "Go back…")) { restoring = backup }
+                                Button(L("Supprimer", "Delete")) { model.delete(backup) }
+                                    .help(L("Met cette sauvegarde à la corbeille", "Moves this backup to the Trash"))
                             }
                         }
                     }
+                    .disabled(model.busy != nil)
                 }
                 Section(L("Réglages", "Settings")) {
                     Toggle(L("Ouvrir à la connexion et surveiller les nouveautés", "Open at login and watch for new versions"),

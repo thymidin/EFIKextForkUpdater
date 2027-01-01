@@ -2,6 +2,11 @@
 
 All notable changes to EFIKextForkUpdater. Each release's notes on GitHub are taken from this file.
 
+## [0.2.3] - 2027-01-01
+
+### Added
+- Backups can be deleted from the app. They go to the Trash.
+
 ## [0.2.2] - 2027-01-01
 
 ### Changed

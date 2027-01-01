@@ -170,7 +170,7 @@ Every day, a [workflow](.github/workflows/catalog.yml) opens the kexts published
 
 Keep a bootable USB key with a working EFI. From macOS, use **Go back…** in the app. From Windows or Linux, the previous kexts are on the EFI partition in `EFIKextForkUpdater/precedent`: copy them back to `EFI/OC/Kexts`. After an OpenCore update, copy what is in `EFIKextForkUpdater/opencore-precedent` back into `EFI`.
 
-Backups are in `~/Library/Application Support/EFIKextForkUpdater/Backups`. They include your `config.plist`, so your serial number: don't share them.
+Backups are in `~/Library/Application Support/EFIKextForkUpdater/Backups`. They include your `config.plist`, so your serial number: don't share them. The app keeps the last 10. **Delete** moves one to the Trash.
 
 ## Build
 

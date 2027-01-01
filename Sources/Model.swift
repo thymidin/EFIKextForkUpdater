@@ -584,6 +584,13 @@ final class Model: ObservableObject {
         loadBackups()
     }
 
+    /// À la corbeille, et pas effacée : une erreur se rattrape.
+    func delete(_ backup: Backup) {
+        guard busy == nil else { return }
+        do { try files.trashItem(at: backup.url, resultingItemURL: nil) } catch { show(error) }
+        loadBackups()
+    }
+
     private func loadBackups() {
         let names = ((try? files.contentsOfDirectory(atPath: backupsFolder.path)) ?? []).sorted(by: >)
         backups = names.compactMap { name in
